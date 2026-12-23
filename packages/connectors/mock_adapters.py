@@ -39,6 +39,17 @@ SEEDED_ISSUES: dict[str, dict] = {
         "acceptance_criteria": [],
         "comments": [],
     },
+    "SHOP-103": {
+        "key": "SHOP-103",
+        "project": "SHOP",
+        "status": "To Do",
+        "summary": "Customer order history CSV export",
+        "description": "Authenticated customers can export their completed orders as CSV.",
+        "acceptance_criteria": [
+            "GET /api/orders/export returns text/csv with header row and only the caller's orders.",
+        ],
+        "comments": [],
+    },
     "EH-100": {
         "key": "EH-100",
         "project": "EH",
@@ -186,11 +197,43 @@ SEEDED_ISSUES: dict[str, dict] = {
 }
 
 
+SEEDED_SPRINTS: list[dict] = [
+    {"id": "sprint-24", "name": "Sprint 24", "state": "active", "goal": "Checkout & EventHub core booking"},
+    {"id": "sprint-25", "name": "Sprint 25", "state": "future", "goal": "Cancellation & Organizer lifecycle"},
+]
+
+_SEEDED_SPRINT_META: dict[str, dict[str, str | None]] = {
+    "SHOP-100": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Alice Chen"},
+    "SHOP-101": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Bob Patel"},
+    "SHOP-102": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Unassigned"},
+    "SHOP-103": {"sprint_id": None, "sprint_name": "Backlog", "sprint_state": "backlog", "assignee": "Unassigned"},
+    "EH-100": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Alice Chen"},
+    "EH-101": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Bob Patel"},
+    "EH-102": {"sprint_id": "sprint-24", "sprint_name": "Sprint 24", "sprint_state": "active", "assignee": "Unassigned"},
+    "EH-103": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Bob Patel"},
+    "EH-104": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Alice Chen"},
+    "EH-105": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Bob Patel"},
+    "EH-106": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Unassigned"},
+    "EH-107": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Alice Chen"},
+    "EH-108": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Bob Patel"},
+    "EH-109": {"sprint_id": "sprint-25", "sprint_name": "Sprint 25", "sprint_state": "future", "assignee": "Unassigned"},
+}
+
+
 class MockJiraAdapter:
     def __init__(self) -> None:
-        self.issues: dict[str, dict] = {k: {**v, "comments": list(v["comments"])} for k, v in SEEDED_ISSUES.items()}
+        self.issues: dict[str, dict] = {}
+        for k, v in SEEDED_ISSUES.items():
+            meta = _SEEDED_SPRINT_META.get(
+                k,
+                {"sprint_id": None, "sprint_name": "Backlog", "sprint_state": "backlog", "assignee": "Unassigned"},
+            )
+            self.issues[k] = {**v, **meta, "comments": list(v["comments"])}
         self._idempotency_map: dict[str, str] = {}
         self.defects: dict[str, dict] = {}
+
+    async def list_sprints(self) -> list[dict]:
+        return [dict(s) for s in SEEDED_SPRINTS]
 
     async def get_issue(self, key: str) -> dict:
         if key not in self.issues:

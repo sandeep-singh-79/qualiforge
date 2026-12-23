@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { JiraIssue, TraceabilityData, cardStyle } from "./types";
+import { JiraIssue, TraceabilityData, cardStyle, inputStyle } from "./types";
 
 export function RequirementsView({
   issues,
@@ -26,11 +26,35 @@ export function RequirementsView({
   errorMsg?: string;
 }) {
   const [selectedKey, setSelectedKey] = useState<string>(issues[0]?.key || "SHOP-101");
+  const [sprintFilter, setSprintFilter] = useState<string>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
   const [commentDraft, setCommentDraft] = useState<string>("");
   const [commentStatus, setCommentStatus] = useState<string>("");
   const [commentError, setCommentError] = useState<string>("");
   const reqByKey = new Map((traceability.requirements || []).map((r) => [r.jira_key, r]));
-  const activeIssue = issues.find((i) => i.key === selectedKey) || issues[0];
+
+  const sprintOptions = Array.from(
+    new Map(
+      issues
+        .filter((i) => i.sprint_id && i.sprint_name)
+        .map((i) => [i.sprint_id as string, { id: i.sprint_id as string, name: i.sprint_name as string, state: i.sprint_state || "" }])
+    ).values()
+  );
+  const assigneeOptions = Array.from(new Set(issues.map((i) => i.assignee || "Unassigned"))).sort();
+
+  const filteredIssues = issues.filter((i) => {
+    const spState = i.sprint_state || "unknown";
+    if (sprintFilter === "active" && spState !== "active") return false;
+    else if (sprintFilter === "backlog" && spState !== "backlog") return false;
+    else if (sprintFilter === "unknown" && spState !== "unknown") return false;
+    else if (!["all", "active", "backlog", "unknown"].includes(sprintFilter) && i.sprint_id !== sprintFilter) return false;
+
+    const assignee = i.assignee || "Unassigned";
+    if (assigneeFilter !== "all" && assignee !== assigneeFilter) return false;
+    return true;
+  });
+
+  const activeIssue = filteredIssues.find((i) => i.key === selectedKey) || filteredIssues[0] || issues.find((i) => i.key === selectedKey) || issues[0];
   const activePersisted = activeIssue ? reqByKey.get(activeIssue.key) : undefined;
   const linkedTests = (traceability.tests || []).filter((t) =>
     activeIssue ? t.title.toUpperCase().includes(activeIssue.key.toUpperCase()) : false
@@ -63,14 +87,35 @@ export function RequirementsView({
 
       <div className="grid-two">
         <section style={cardStyle}>
-          <h2 style={{ marginTop: 0, fontSize: 17 }}>Backlog Stories ({issues.length})</h2>
-          {issues.length === 0 ? (
-            <p style={{ color: "var(--text-muted)", fontSize: 13 }}>No stories loaded from Jira connector yet.</p>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 17 }}>Stories ({filteredIssues.length}/{issues.length})</h2>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <select aria-label="Filter by Sprint" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} style={{ ...inputStyle, padding: "6px 10px", fontSize: 12 }}>
+                <option value="all">All Sprints</option>
+                <option value="active">Active Sprint</option>
+                <option value="backlog">Backlog</option>
+                <option value="unknown">Unmapped</option>
+                {sprintOptions.map((sp) => (
+                  <option key={sp.id} value={sp.id}>{sp.name} ({sp.state})</option>
+                ))}
+              </select>
+              <select aria-label="Filter by Assignee" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)} style={{ ...inputStyle, padding: "6px 10px", fontSize: 12 }}>
+                <option value="all">All Assignees</option>
+                {assigneeOptions.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {filteredIssues.length === 0 ? (
+            <p style={{ color: "var(--text-muted)", fontSize: 13 }}>No stories match the selected sprint/assignee filters.</p>
           ) : (
             <div style={{ display: "grid", gap: 8 }}>
-              {issues.map((issue) => {
+              {filteredIssues.map((issue) => {
                 const persisted = reqByKey.get(issue.key);
                 const isSelected = activeIssue?.key === issue.key;
+                const spLabel = issue.sprint_name || (issue.sprint_state === "backlog" ? "Backlog" : "Unmapped");
+                const assigneeLabel = issue.assignee || "Unassigned";
                 return (
                   <button
                     key={issue.key}
@@ -90,8 +135,10 @@ export function RequirementsView({
                         {persisted ? `INVEST ${persisted.invest_score}/12 • ${persisted.status}` : issue.status}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                      ACs: {issue.acceptance_criteria?.length || 0}
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
+                      <span>ACs: {issue.acceptance_criteria?.length || 0}</span>
+                      <span style={{ padding: "1px 6px", borderRadius: 4, background: "#1e293b", color: "#93c5fd" }}>{spLabel}</span>
+                      <span style={{ padding: "1px 6px", borderRadius: 4, background: "#1e293b", color: assigneeLabel === "Unassigned" ? "#fcd34d" : "#cbd5e1" }}>{assigneeLabel}</span>
                     </div>
                   </button>
                 );

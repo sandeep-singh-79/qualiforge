@@ -1,15 +1,73 @@
 "use client";
 import React from "react";
-import { DashboardData, SubagentRunTrace, cardStyle } from "./types";
+import { DashboardData, NavTab, SubagentRunTrace, cardStyle, inputStyle } from "./types";
 
-function fmtVal(val: number | string | undefined | null, suffix = ""): string {
-  if (val === undefined || val === null || val === "") return "N/A";
-  return `${val}${suffix}`;
+function verdictBadgeStyle(decision?: string): { label: string; color: string; bg: string } {
+  if (decision === "Go") return { label: "Go", color: "#4ade80", bg: "#052e16" };
+  if (decision === "Conditional-Go") return { label: "Conditional Go", color: "#fbbf24", bg: "#422006" };
+  return { label: "No-Go", color: "#f87171", bg: "#450a0a" };
+}
+
+function MetricRingCard({
+  title,
+  value,
+  suffix = "%",
+  numerator,
+  denominator,
+  source,
+  windowLabel,
+  accent = "#38bdf8",
+}: {
+  title: string;
+  value: number | undefined;
+  suffix?: string;
+  numerator?: number;
+  denominator?: number;
+  source?: string;
+  windowLabel?: string;
+  accent?: string;
+}) {
+  const displayVal = value === undefined ? "N/A" : `${value}${suffix}`;
+  const pct = suffix === "%" && typeof value === "number" ? Math.max(0, Math.min(100, value)) : value && value > 0 ? 100 : 0;
+  const r = 20;
+  const circ = 2 * Math.PI * r;
+  const dash = (pct / 100) * circ;
+
+  return (
+    <div style={{ ...cardStyle, marginBottom: 0, padding: 16, display: "flex", alignItems: "center", gap: 14 }}>
+      <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <circle cx="26" cy="26" r={r} fill="none" stroke="#1e293b" strokeWidth="5" />
+        <circle
+          cx="26"
+          cy="26"
+          r={r}
+          fill="none"
+          stroke={accent}
+          strokeWidth="5"
+          strokeDasharray={`${dash} ${circ}`}
+          strokeLinecap="round"
+          transform="rotate(-90 26 26)"
+        />
+      </svg>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 20, fontWeight: 700, color: "#f8fafc" }}>{displayVal}</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: "#cbd5e1" }}>{title}</div>
+        <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+          {numerator !== undefined && denominator !== undefined ? `${numerator}/${denominator} • ` : ""}
+          {source || "sqlite"}{windowLabel ? ` (${windowLabel})` : ""}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function DashboardView({
   dashboard,
   onNewRun,
+  onRunNewCampaign,
+  onNavigate,
+  windowFilter = "all",
+  onWindowChange,
   loading = false,
   errorMsg,
   onRetry,
@@ -20,6 +78,10 @@ export function DashboardView({
 }: {
   dashboard: DashboardData | null;
   onNewRun: () => void;
+  onRunNewCampaign?: () => void;
+  onNavigate?: (tab: NavTab) => void;
+  windowFilter?: "all" | "24h" | "7d";
+  onWindowChange?: (w: "all" | "24h" | "7d") => void;
   loading?: boolean;
   errorMsg?: string;
   onRetry?: () => void;
@@ -29,353 +91,424 @@ export function DashboardView({
   traceLoading?: boolean;
 }) {
   const rel = dashboard?.release;
-  const relDecision = rel?.decision;
-  const relBadge = relDecision === "Go" ? "✓ Go" : relDecision === "Conditional-Go" ? "! Conditional-Go" : "✕ No-Go";
-  const relColor = relDecision === "Go" ? "var(--status-ok)" : relDecision === "Conditional-Go" ? "var(--status-warn)" : "var(--status-err)";
+  const rh = dashboard?.release_health;
+  const badge = verdictBadgeStyle(rh?.verdict || rel?.decision);
+  const env = dashboard?.environment;
+  const qm = dashboard?.quality_metrics;
+  const camps = dashboard?.regression_campaigns;
+  const pipe = dashboard?.agentic_pipeline_progress;
+  const cov = dashboard?.coverage;
+  const actions = dashboard?.action_centre || [];
+  const activity = dashboard?.recent_activity || [];
+  const nba = dashboard?.next_best_actions?.[0];
+  const trace = dashboard?.observability?.latest_trace || latestTrace;
+  const sprintRd = dashboard?.active_sprint_readiness;
 
-  const flakeRatePct =
-    dashboard?.execution_summary?.flake_rate_pct !== undefined
-      ? dashboard.execution_summary.flake_rate_pct
-      : dashboard
-        ? Number((100 - dashboard.flake_free_pct).toFixed(1))
-        : undefined;
-
-  const execTotal = dashboard?.execution_summary?.tests_executed_total ?? dashboard?.counts.runs;
-  const execPassed =
-    dashboard?.execution_summary?.tests_passed ??
-    (execTotal !== undefined && dashboard ? Math.round((execTotal * dashboard.flake_free_pct) / 100) : undefined);
-  const execFailed =
-    dashboard?.execution_summary?.tests_failed ??
-    (execTotal !== undefined && execPassed !== undefined ? Math.max(0, execTotal - execPassed) : undefined);
-  const execPassRate = dashboard?.execution_summary?.pass_rate_pct ?? dashboard?.flake_free_pct;
-
-  const blockersList =
-    dashboard?.blocker_details && dashboard.blocker_details.length > 0
-      ? dashboard.blocker_details.slice(0, 3)
-      : (rel?.blockers || []).slice(0, 3).map((b) => ({ severity: "critical", reason: b, owner: "N/A", age: "N/A" }));
-
-  const delta = dashboard?.change_since_last_run;
+  const goTab = (tab: NavTab) => {
+    if (onNavigate) onNavigate(tab);
+  };
 
   return (
     <>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
+      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 18 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 24 }}>QA Pipeline Overview</h1>
-          <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 14 }}>
-            One-look release decision, P0 risk gate, stability, execution summary, and run-over-run delta
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h1 style={{ margin: 0, fontSize: 24 }}>QA Pipeline Overview</h1>
+            {env && (
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: "3px 8px",
+                  borderRadius: 999,
+                  background: env.is_prod ? "#450a0a" : "#0f172a",
+                  color: env.is_prod ? "#fca5a5" : "#7dd3fc",
+                  border: `1px solid ${env.is_prod ? "#ef4444" : "#334155"}`,
+                }}
+              >
+                {env.name} • {env.status_label}
+              </span>
+            )}
+          </div>
+          <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: 13 }}>
+            Agentic QA Control Centre — Release Health, Action Centre, Campaigns &amp; Live Traceability
+            {dashboard?.last_updated ? ` • Updated ${new Date(dashboard.last_updated).toLocaleTimeString()}` : ""}
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {onWindowChange && (
+            <select
+              aria-label="Dashboard Time Window"
+              value={windowFilter}
+              onChange={(e) => onWindowChange(e.target.value as "all" | "24h" | "7d")}
+              style={{ ...inputStyle, padding: "7px 10px", fontSize: 12 }}
+            >
+              <option value="all">All Time</option>
+              <option value="24h">Last 24 Hours</option>
+              <option value="7d">Last 7 Days</option>
+            </select>
+          )}
           {onRetry && (
             <button
               onClick={onRetry}
               disabled={loading}
               aria-busy={loading}
-              style={{ padding: "10px 14px", borderRadius: 8, background: "#1e293b", color: "var(--text-primary)", border: "1px solid #334155", fontWeight: 600 }}
+              style={{ padding: "8px 12px", borderRadius: 8, background: "#1e293b", color: "var(--text-primary)", border: "1px solid #334155", fontWeight: 600, fontSize: 13 }}
             >
               {loading ? "Refreshing..." : "Refresh"}
             </button>
           )}
           <button
-            onClick={onNewRun}
-            style={{ padding: "10px 18px", borderRadius: 8, background: "#22c55e", color: "#052e16", fontWeight: 700, border: "none" }}
+            onClick={onRunNewCampaign || onNewRun}
+            style={{ padding: "8px 14px", borderRadius: 8, background: "#2563eb", color: "#fff", border: "none", fontWeight: 600, fontSize: 13 }}
           >
-            + New Verification Run
+            Run New Campaign
           </button>
         </div>
       </header>
 
-      <div role="status" aria-live="polite" style={{ minHeight: 18, marginBottom: 8, fontSize: 12, color: "var(--accent-cyan)" }}>
-        {loading ? "Refreshing dashboard metrics..." : ""}
-      </div>
-
       {errorMsg && (
-        <div role="alert" style={{ ...cardStyle, borderColor: "#ef4444", background: "#261217", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <span style={{ color: "#fca5a5", fontSize: 14 }}>
-            ✕ {dashboard ? `Refresh failed (showing last loaded data): ${errorMsg}` : errorMsg}
-          </span>
-          {onRetry && (
-            <button
-              onClick={onRetry}
-              disabled={loading}
-              aria-busy={loading}
-              style={{ padding: "6px 12px", borderRadius: 6, background: "#334155", color: "#fff", border: "none" }}
-            >
-              Retry
-            </button>
-          )}
+        <div role="alert" style={{ ...cardStyle, borderColor: "#ef4444", background: "#261217", padding: "12px 16px" }}>
+          <span style={{ color: "#fca5a5", fontSize: 14 }}>✕ {errorMsg}</span>
         </div>
-      )}
-
-      {loading && !dashboard && (
-        <div className="grid-four" aria-label="Loading dashboard metrics" style={{ marginBottom: 16 }}>
-          <div className="skeleton-box" />
-          <div className="skeleton-box" />
-          <div className="skeleton-box" />
-          <div className="skeleton-box" />
-        </div>
-      )}
-
-      {!loading && !dashboard && !errorMsg && (
-        <section style={cardStyle}>
-          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 14 }}>
-            No dashboard metrics available yet. Run a ticket in the Verification Wizard to populate data.
-          </p>
-        </section>
       )}
 
       {dashboard && (
         <>
-          {/* 1. Core One-Look Decision Widgets */}
-          <div className="grid-four" style={{ marginBottom: 16 }}>
-            <div style={{ ...cardStyle, marginBottom: 0 }}>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>A. Release Decision ({rel?.release_version || "N/A"})</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: relColor }}>{relBadge}</div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-                Confidence: {fmtVal(rel?.confidence_score, "/100")} • Evaluated: {fmtVal(rel?.last_evaluated_at)}
+          {/* Row 1: Release Health + Action Centre */}
+          <div className="grid-two" style={{ marginBottom: 16 }}>
+            <section style={{ ...cardStyle, marginBottom: 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>A. Release Health</h2>
+                <span style={{ fontSize: 12, fontWeight: 700, padding: "4px 10px", borderRadius: 999, color: badge.color, background: badge.bg }}>
+                  {badge.label}
+                </span>
               </div>
-            </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 14 }}>
+                <div>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#4ade80" }}>
+                    {rh ? `${rh.tests_passed}/${rh.tests_total}` : `${dashboard.counts.runs || 0}`}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Runs Passed</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#fbbf24" }}>{rh?.open_risks ?? ((rel?.open_p0_defects ?? 0) + (rel?.open_p1_defects ?? 0))}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Open Risks</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#f87171" }}>{rh?.pending_gates ?? rel?.blockers.length ?? 0}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Pending Gates</div>
+                </div>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#cbd5e1", marginBottom: 6 }}>Release Conditions</div>
+              <div style={{ display: "grid", gap: 6 }}>
+                {(rh?.conditions || []).map((c) => (
+                  <div key={c.label} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+                    <span style={{
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      fontWeight: 600,
+                      background: c.status === "passed" ? "#052e16" : c.status === "blocked" ? "#450a0a" : "#422006",
+                      color: c.status === "passed" ? "#4ade80" : c.status === "blocked" ? "#f87171" : "#fbbf24",
+                    }}>
+                      {c.status}
+                    </span>
+                    <span style={{ color: "#e2e8f0" }}>{c.label}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
 
-            <div style={{ ...cardStyle, marginBottom: 0 }}>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>B. Blockers</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: blockersList.length > 0 ? "var(--status-err)" : "var(--status-ok)" }}>
-                {blockersList.length === 0 ? "✓ 0" : `✕ ${blockersList.length}`}
+            <section style={{ ...cardStyle, marginBottom: 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>B. Action Centre</h2>
+                <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 8px", borderRadius: 999, background: "#422006", color: "#fbbf24" }}>
+                  {actions.length} Action{actions.length === 1 ? "" : "s"}
+                </span>
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-                {blockersList.length === 0 ? "No active release blockers" : `${blockersList.length} critical/active blocker(s)`}
-              </div>
-            </div>
+              {actions.length === 0 ? (
+                <p style={{ color: "var(--status-ok)", fontSize: 13, margin: 0 }}>✓ All operational and QA gates are clear.</p>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {actions.slice(0, 4).map((a) => {
+                    const isOps = a.category === "operational_alert";
+                    return (
+                      <div key={a.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: 10, borderRadius: 8, background: "#0b1020", border: `1px solid ${isOps ? "#7f1d1d" : "#1e293b"}` }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: isOps ? "#450a0a" : "#172554", color: isOps ? "#fca5a5" : "#93c5fd" }}>
+                              {isOps ? "OPS ALERT" : "QA WORKFLOW"}
+                            </span>
+                            <strong style={{ fontSize: 13 }}>{a.title}</strong>
+                          </div>
+                          <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
+                            Owner: {a.owner} • {a.source}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => goTab(a.target_tab)}
+                          style={{ padding: "5px 10px", borderRadius: 6, background: "#fbbf24", color: "#0f172a", border: "none", fontWeight: 700, fontSize: 11, flexShrink: 0 }}
+                        >
+                          Review →
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
 
-            <div style={{ ...cardStyle, marginBottom: 0 }}>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>C. P0 Risk Gate</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: "var(--accent-cyan)" }}>
-                {fmtVal(rel?.p0_pass_rate, "%")} pass
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
-                Cov: {fmtVal(rel?.p0_coverage_pct, "%")} • Stale: {fmtVal(rel?.stale_p0_tests)} • Open P0: {fmtVal(rel?.open_p0_defects)}
-              </div>
-            </div>
+          {/* Row 2: 4-col Quality Metrics */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12, marginBottom: 16 }}>
+            <MetricRingCard
+              title="Execution Pass Rate"
+              value={qm?.execution_pass_rate.value ?? dashboard.flake_free_pct}
+              numerator={qm?.execution_pass_rate.numerator}
+              denominator={qm?.execution_pass_rate.denominator}
+              source={qm?.execution_pass_rate.source}
+              windowLabel={qm?.execution_pass_rate.window}
+              accent="#4ade80"
+            />
+            <MetricRingCard
+              title="Requirement Coverage"
+              value={qm?.requirement_coverage.value ?? cov?.coverage_pct}
+              numerator={qm?.requirement_coverage.numerator}
+              denominator={qm?.requirement_coverage.denominator}
+              source={qm?.requirement_coverage.source}
+              accent="#38bdf8"
+            />
+            <MetricRingCard
+              title="Open Defects"
+              value={qm?.critical_defects.value ?? ((rel?.open_p0_defects ?? 0) + (rel?.open_p1_defects ?? 0))}
+              suffix=""
+              numerator={qm?.critical_defects.numerator}
+              denominator={qm?.critical_defects.denominator}
+              source={qm?.critical_defects.source}
+              windowLabel={qm?.critical_defects.window}
+              accent="#a78bfa"
+            />
+            <MetricRingCard
+              title="Automation Stability"
+              value={qm?.automation_stability.value ?? dashboard.flake_free_pct}
+              numerator={qm?.automation_stability.numerator}
+              denominator={qm?.automation_stability.denominator}
+              source={qm?.automation_stability.source}
+              accent="#2dd4bf"
+            />
+          </div>
 
-            <div style={{ ...cardStyle, marginBottom: 0 }}>
-              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>D. Stability</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: (flakeRatePct ?? 0) === 0 ? "var(--status-ok)" : "var(--status-warn)" }}>
-                {fmtVal(flakeRatePct, "%")} flake
+          {/* Row 3: 3-col Campaigns | Pipeline Progress | Coverage + Recent Activity */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16, marginBottom: 16 }}>
+            <section style={{ ...cardStyle, marginBottom: 0 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>G. Regression Campaigns</h2>
+                <button onClick={() => goTab("campaigns")} style={{ background: "none", border: "none", color: "#38bdf8", fontSize: 12, cursor: "pointer" }}>
+                  View All →
+                </button>
               </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
-                Quarantined: {fmtVal(dashboard.quarantined_tests_count)} • New Flakes: {fmtVal(dashboard.new_flaky_tests_since_last_run)}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 12 }}>
+                <div><strong>{camps?.total ?? 0}</strong><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Total</div></div>
+                <div><strong style={{ color: "#4ade80" }}>{camps?.completed ?? 0}</strong><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Completed</div></div>
+                <div><strong style={{ color: "#fbbf24" }}>{(camps?.in_progress ?? 0) + (camps?.pending ?? 0)}</strong><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Pending</div></div>
               </div>
+              {(camps?.items || []).length === 0 ? (
+                <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>No campaigns defined yet.</p>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {(camps?.items || []).slice(0, 3).map((c) => {
+                    const passPct = c.latest_run?.summary?.pass_rate_pct ?? 0;
+                    return (
+                      <div key={c.id} style={{ padding: 8, borderRadius: 8, background: "#0b1020", border: "1px solid #1e293b" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                          <strong>{c.name}</strong>
+                          <span style={{ color: c.latest_run ? "#4ade80" : "#94a3b8" }}>
+                            {c.latest_run ? c.latest_run.verdict.toUpperCase() : "SCHEDULED"}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)", margin: "3px 0 5px" }}>
+                          {c.story_keys.length} stories • {c.risk_scope}
+                        </div>
+                        <div style={{ height: 5, borderRadius: 999, background: "#1e293b", overflow: "hidden" }}>
+                          <div style={{ width: `${Math.min(100, passPct)}%`, height: "100%", background: "#22c55e" }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section style={{ ...cardStyle, marginBottom: 0 }}>
+              <h2 style={{ margin: "0 0 10px", fontSize: 16 }}>D. Agentic Pipeline Progress</h2>
+              {!pipe || pipe.steps.length === 0 ? (
+                <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>No pipeline run recorded yet.</p>
+              ) : (
+                <>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+                    {pipe.jira_key} • <code>{pipe.run_id}</code> ({pipe.status})
+                  </div>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {pipe.steps.map((s) => (
+                      <div key={s.step_id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, padding: "4px 8px", borderRadius: 6, background: "#0b1020" }}>
+                        <span>{s.title}</span>
+                        <span style={{ color: s.state === "completed" ? "#4ade80" : "#94a3b8" }}>{s.state}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+
+            <div style={{ display: "grid", gap: 12 }}>
+              <section style={{ ...cardStyle, marginBottom: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>E. Requirement &amp; Test Coverage</h2>
+                  <button onClick={() => goTab("traceability")} style={{ background: "none", border: "none", color: "#38bdf8", fontSize: 12, cursor: "pointer" }}>
+                    View Details →
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 16, fontSize: 12 }}>
+                  <div><strong style={{ color: "#4ade80" }}>{cov?.covered ?? 0}</strong> Covered</div>
+                  <div><strong style={{ color: "#fbbf24" }}>{cov?.needs_attention ?? 0}</strong> Needs Attention</div>
+                  <div><strong style={{ color: "#94a3b8" }}>{cov?.not_tested ?? 0}</strong> Not Tested</div>
+                </div>
+              </section>
+
+              <section style={{ ...cardStyle, marginBottom: 0 }}>
+                <h2 style={{ margin: "0 0 8px", fontSize: 16 }}>F. Recent Activity</h2>
+                {activity.length === 0 ? (
+                  <p style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>No activity in selected window.</p>
+                ) : (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {activity.slice(0, 5).map((ev) => (
+                      <div key={ev.id} style={{ fontSize: 11, display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <span style={{ color: "#e2e8f0" }}>{ev.title}</span>
+                        <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           </div>
 
-          {/* Top 3 Blockers Strip (when blockers exist) */}
-          {blockersList.length > 0 && (
-            <section style={{ ...cardStyle, borderColor: "#7f1d1d", background: "#1b1116" }}>
-              <h2 style={{ marginTop: 0, fontSize: 16, color: "var(--status-err)" }}>Top Blockers ({blockersList.length})</h2>
-              {blockersList.map((b, idx) => (
-                <div key={idx} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, padding: "6px 0", borderBottom: "1px solid #3b1d24", fontSize: 13 }}>
-                  <span>
-                    <strong>[{(b.severity || "critical").toUpperCase()}]</strong> {b.reason}
-                  </span>
-                  <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                    Owner: {fmtVal(b.owner)} • Age: {fmtVal(b.age)}
-                  </span>
-                </div>
-              ))}
+          {/* Row 4: Next Best Action Banner */}
+          {nba && (
+            <section style={{ ...cardStyle, background: "linear-gradient(90deg, #1e1b4b, #131a2e)", borderColor: "#6366f1", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: "#a5b4fc", textTransform: "uppercase" }}>Next Best Action</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{nba.title} — {nba.action}</div>
+              </div>
+              <button
+                onClick={() => goTab(nba.target_tab)}
+                style={{ padding: "8px 14px", borderRadius: 8, background: "#7c3aed", color: "#fff", border: "none", fontWeight: 600, fontSize: 13 }}
+              >
+                View Details →
+              </button>
             </section>
           )}
 
-          {/* 2. Execution Summary Card + 3. Change Since Last Run Panel */}
-          <div className="grid-two" style={{ marginBottom: 16 }}>
-            <section style={{ ...cardStyle, marginBottom: 0 }}>
-              <h2 style={{ marginTop: 0, fontSize: 17 }}>Execution Summary</h2>
-              <div className="grid-four" style={{ gap: 8 }}>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Executed</div>
-                  <div style={{ fontSize: 18, fontWeight: 700 }}>{fmtVal(execTotal)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Passed</div>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: "var(--status-ok)" }}>{fmtVal(execPassed)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Failed</div>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: (execFailed ?? 0) > 0 ? "var(--status-err)" : "var(--text-primary)" }}>{fmtVal(execFailed)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Skipped</div>
-                  <div style={{ fontSize: 18, fontWeight: 700 }}>{fmtVal(dashboard.execution_summary?.tests_skipped)}</div>
-                </div>
+          {/* Active Sprint Readiness (separate from Release Health) */}
+          {sprintRd && (
+            <section style={{ ...cardStyle, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 18px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: 14 }}>
+                  Active Sprint: {sprintRd.sprint_name} ({sprintRd.sprint_state})
+                </strong>
+                <span style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  background: sprintRd.readiness_verdict === "ready" ? "#052e16" : sprintRd.readiness_verdict === "blocked" ? "#450a0a" : "#422006",
+                  color: sprintRd.readiness_verdict === "ready" ? "#4ade80" : sprintRd.readiness_verdict === "blocked" ? "#f87171" : "#fbbf24",
+                }}>
+                  {sprintRd.readiness_verdict.replace("_", " ").toUpperCase()}
+                </span>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Verified: <strong style={{ color: "#4ade80" }}>{sprintRd.verified_stories}</strong> •
+                  Blocked: <strong style={{ color: "#f87171" }}>{sprintRd.blocked_stories}</strong> •
+                  Uncovered: <strong style={{ color: "#fbbf24" }}>{sprintRd.uncovered_stories}</strong> •
+                  Unexecuted: <strong style={{ color: "#cbd5e1" }}>{sprintRd.unexecuted_stories}</strong>
+                </span>
               </div>
-              <div style={{ marginTop: 12, fontSize: 12, color: "var(--text-muted)", display: "flex", flexWrap: "wrap", gap: 14 }}>
-                <span>Pass Rate: <strong>{fmtVal(execPassRate, "%")}</strong></span>
-                <span>Duration: <strong>{fmtVal(dashboard.execution_summary?.execution_duration_sec, "s")}</strong></span>
-                <span>Retries: <strong>{fmtVal(dashboard.execution_summary?.retry_count)}</strong></span>
-                <span>Flake: <strong>{fmtVal(flakeRatePct, "%")}</strong></span>
-              </div>
-            </section>
-
-            <section style={{ ...cardStyle, marginBottom: 0 }}>
-              <h2 style={{ marginTop: 0, fontSize: 17 }}>Change Since Last Run</h2>
-              <div className="grid-three" style={{ gap: 8 }}>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>New Failures</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{fmtVal(delta?.new_failures_count)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Resolved</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: "var(--status-ok)" }}>{fmtVal(delta?.resolved_failures_count)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>New Defects</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{fmtVal(delta?.new_defects_count)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Pass → Fail</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{fmtVal(delta?.pass_to_fail_count)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Fail → Pass</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: "var(--status-ok)" }}>{fmtVal(delta?.fail_to_pass_count)}</div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>New Blockers</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{fmtVal(delta?.new_blockers_count)}</div>
-                </div>
-              </div>
-              <div style={{ marginTop: 10, fontSize: 11, color: "var(--text-muted)" }}>
-                Reopened Defects: {fmtVal(delta?.reopened_defects_count)} • Coverage Split: M:{dashboard.test_types.manual} API:{dashboard.test_types.api} SQL:{dashboard.test_types.sql} UI:{dashboard.test_types.ui}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={() => goTab("requirements")}
+                  style={{ padding: "6px 10px", borderRadius: 6, background: "#1e293b", color: "#93c5fd", border: "1px solid #334155", fontSize: 12, fontWeight: 600 }}
+                >
+                  Inspect Stories →
+                </button>
+                <button
+                  onClick={() => goTab("campaigns")}
+                  style={{ padding: "6px 10px", borderRadius: 6, background: "#1e293b", color: "#93c5fd", border: "1px solid #334155", fontSize: 12, fontWeight: 600 }}
+                >
+                  View Sprint Runs →
+                </button>
               </div>
             </section>
-          </div>
-
-          {/* NFR Specialist Gate Summary */}
-          <section style={cardStyle}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 17 }}>NFR Gate (Security • Performance • UX)</h2>
-              <span style={{ fontSize: 13, fontWeight: 700, color: !dashboard.latest_nfr ? "var(--text-muted)" : dashboard.latest_nfr.overall_passed ? "var(--status-ok)" : "var(--status-err)" }}>
-                {!dashboard.latest_nfr ? "Not Run" : dashboard.latest_nfr.overall_passed ? "✓ PASS" : "✕ FAIL"}
-              </span>
-            </div>
-            {!dashboard.latest_nfr ? (
-              <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                No NFR run or external import recorded yet. Open <strong>NFR Specialists</strong> to run probes or import k6/SARIF results.
-              </div>
-            ) : (
-              <div className="grid-three" style={{ gap: 10 }}>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8, fontSize: 13 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Security</div>
-                  <div style={{ fontWeight: 700, color: dashboard.latest_nfr.security ? (dashboard.latest_nfr.security.passed ? "var(--status-ok)" : "var(--status-err)") : "var(--text-muted)" }}>
-                    {dashboard.latest_nfr.security ? (dashboard.latest_nfr.security.passed ? "✓ PASS" : `✕ Crit:${dashboard.latest_nfr.security.critical_count} High:${dashboard.latest_nfr.security.high_count}`) : "N/A"}
-                  </div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8, fontSize: 13 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Performance (p95)</div>
-                  <div style={{ fontWeight: 700, color: dashboard.latest_nfr.performance ? (dashboard.latest_nfr.performance.passed ? "var(--status-ok)" : "var(--status-err)") : "var(--text-muted)" }}>
-                    {dashboard.latest_nfr.performance?.metrics[0]
-                      ? `${dashboard.latest_nfr.performance.metrics[0].p95_ms} ms (${dashboard.latest_nfr.performance.passed ? "✓" : "✕"})`
-                      : "N/A"}
-                  </div>
-                </div>
-                <div style={{ padding: 10, background: "var(--bg-inset)", borderRadius: 8, fontSize: 13 }}>
-                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Usability & UX</div>
-                  <div style={{ fontWeight: 700, color: dashboard.latest_nfr.usability ? (dashboard.latest_nfr.usability.passed ? "var(--status-ok)" : "var(--status-err)") : "var(--text-muted)" }}>
-                    {dashboard.latest_nfr.usability ? dashboard.latest_nfr.usability.summary : "N/A"}
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Recent Activity Lists */}
-          <div className="grid-two">
-            <section style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontSize: 17 }}>Recent Requirements ({dashboard.counts.requirements || 0})</h2>
-              {dashboard.recent_requirements.length === 0 ? (
-                <p style={{ color: "var(--text-muted)", fontSize: 13 }}>No stories verified yet. Click &quot;+ New Verification Run&quot; to start.</p>
-              ) : (
-                dashboard.recent_requirements.map((r) => (
-                  <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid #1e293b", fontSize: 13, display: "flex", justifyContent: "space-between", gap: 8 }}>
-                    <span><strong>{r.jira_key}</strong>: {r.title}</span>
-                    <span style={{ color: "var(--accent-cyan)" }}>{r.status}</span>
-                  </div>
-                ))
-              )}
-            </section>
-            <section style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontSize: 17 }}>Recent Defect Drafts ({dashboard.counts.defects || 0})</h2>
-              {dashboard.recent_defects.length === 0 ? (
-                <p style={{ color: "var(--status-ok)", fontSize: 13 }}>✓ Zero open defects detected.</p>
-              ) : (
-                dashboard.recent_defects.map((d) => (
-                  <div key={d.id} style={{ padding: "8px 0", borderBottom: "1px solid #1e293b", fontSize: 13, display: "flex", justifyContent: "space-between", gap: 8 }}>
-                    <span>{d.cluster_signature}</span>
-                    <span style={{ color: "var(--status-err)" }}>{d.approval_status}</span>
-                  </div>
-                ))
-              )}
-            </section>
-          </div>
+          )}
         </>
       )}
 
-      {/* Subagent Assignment Trace (Pre-2.3a Observability — always visible regardless of dashboard metrics) */}
-      <section style={cardStyle}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Subagent Assignment Trace</h2>
-          {onRefreshTrace && (
-            <button
-              onClick={onRefreshTrace}
-              disabled={traceLoading}
-              aria-busy={traceLoading}
-              style={{ padding: "6px 12px", borderRadius: 6, background: "#1e293b", color: "var(--text-primary)", border: "1px solid #334155", fontSize: 12 }}
-            >
-              {traceLoading ? "Refreshing..." : "Refresh Trace"}
-            </button>
+      {/* Collapsible Observability: Subagent Assignment Trace */}
+      <details style={{ ...cardStyle, marginTop: 4 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 15, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span>
+            Subagent Assignment Trace
+            {trace ? ` • ${trace.run_id} (${trace.final_verdict}) • fallbacks=${trace.fallback_count ?? 0} • ${trace.total_latency_ms ?? 0}ms` : " (No trace yet)"}
+          </span>
+        </summary>
+        <div style={{ marginTop: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              Latest router execution telemetry (redacted, no raw prompts)
+            </span>
+            {onRefreshTrace && (
+              <button
+                onClick={onRefreshTrace}
+                disabled={traceLoading}
+                style={{ padding: "6px 12px", borderRadius: 8, background: "#1e293b", color: "var(--text-primary)", border: "1px solid #334155", fontSize: 12, fontWeight: 600 }}
+              >
+                {traceLoading ? "Refreshing..." : "Refresh Trace"}
+              </button>
+            )}
+          </div>
+          {traceError && <p role="alert" style={{ color: "#fca5a5", fontSize: 12 }}>✕ {traceError}</p>}
+          {!trace ? (
+            <p style={{ color: "var(--text-muted)", fontSize: 13, margin: 0 }}>No trace yet.</p>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead>
+                <tr style={{ textAlign: "left", color: "var(--text-muted)", borderBottom: "1px solid #26314f" }}>
+                  <th style={{ padding: "6px 8px" }}>Skill</th>
+                  <th style={{ padding: "6px 8px" }}>Execution</th>
+                  <th style={{ padding: "6px 8px" }}>Tier</th>
+                  <th style={{ padding: "6px 8px" }}>Status</th>
+                  <th style={{ padding: "6px 8px" }}>Turns</th>
+                  <th style={{ padding: "6px 8px" }}>Fallback</th>
+                  <th style={{ padding: "6px 8px" }}>Latency</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trace.events.map((ev, idx) => (
+                  <tr key={`${ev.skill_name}-${idx}`} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <td style={{ padding: "6px 8px", fontWeight: 600 }}>{ev.skill_name}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.execution}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.model_tier}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.status}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.turns_used}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.fallback_used ? "yes" : "no"}</td>
+                    <td style={{ padding: "6px 8px" }}>{ev.latency_ms ?? 0}ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </div>
-        {traceError && (
-          <div role="alert" style={{ marginBottom: 10, padding: "8px 12px", borderRadius: 6, border: "1px solid #ef4444", background: "#261217", color: "#fca5a5", fontSize: 13 }}>
-            ✕ {traceError}
-          </div>
-        )}
-        {!latestTrace ? (
-          <div style={{ fontSize: 13, color: "var(--text-muted)" }}>No trace yet</div>
-        ) : (
-          <>
-            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 10, display: "flex", flexWrap: "wrap", gap: 12 }}>
-              <span>Run: <code>{latestTrace.run_id}</code></span>
-              <span>Verdict: <strong style={{ color: latestTrace.final_verdict === "passed" ? "var(--status-ok)" : "var(--status-err)" }}>{latestTrace.final_verdict}</strong></span>
-              <span>Created: {new Date(latestTrace.created_at).toLocaleString()}</span>
-            </div>
-            <div className="table-wrap">
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                <thead>
-                  <tr style={{ textAlign: "left", borderBottom: "1px solid #334155", color: "var(--text-muted)" }}>
-                    <th style={{ padding: "6px 8px" }}>Skill</th>
-                    <th style={{ padding: "6px 8px" }}>Execution</th>
-                    <th style={{ padding: "6px 8px" }}>Tier</th>
-                    <th style={{ padding: "6px 8px" }}>Status</th>
-                    <th style={{ padding: "6px 8px" }}>Turns</th>
-                    <th style={{ padding: "6px 8px" }}>Repairs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {latestTrace.events.map((ev, idx) => (
-                    <tr key={`${ev.skill_name}-${ev.status}-${idx}`} style={{ borderBottom: "1px solid #1e293b" }}>
-                      <td style={{ padding: "6px 8px" }}><code>{ev.skill_name}</code></td>
-                      <td style={{ padding: "6px 8px" }}>{ev.execution}</td>
-                      <td style={{ padding: "6px 8px" }}>{ev.model_tier}</td>
-                      <td style={{ padding: "6px 8px", color: ev.status === "completed" ? "var(--status-ok)" : ev.status === "started" ? "#38bdf8" : "var(--status-err)" }}>{ev.status}</td>
-                      <td style={{ padding: "6px 8px" }}>{ev.turns_used}</td>
-                      <td style={{ padding: "6px 8px" }}>{ev.repair_attempts}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </section>
+      </details>
     </>
   );
 }

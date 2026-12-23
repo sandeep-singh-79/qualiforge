@@ -26,6 +26,10 @@ class Requirement(SQLModel, table=True):
     spec_hash: str
     status: str = Field(default="planned", index=True)
     invest_score: int = 0
+    sprint_id: Optional[str] = Field(default=None, index=True)
+    sprint_name: Optional[str] = None
+    sprint_state: Optional[str] = Field(default=None, index=True)  # active | future | closed | backlog | unknown
+    assignee: str = Field(default="Unassigned", index=True)
     version: int = 1
     lease_owner: Optional[str] = None
     lease_expires_at: Optional[datetime] = None
@@ -164,6 +168,10 @@ class MemoryEntry(SQLModel, table=True):
     confidence: float = 1.0
     failure_count: int = 0
     invalidated: bool = False
+    promoted: bool = False
+    promoted_at: Optional[datetime] = None
+    promoted_by: Optional[str] = None
+    provenance_json: str = "{}"
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -219,7 +227,13 @@ class CampaignDefinition(SQLModel, table=True):
     story_keys_json: str = "[]"
     risk_scope: str = "P0+P1"  # P0-only | P0+P1 | full
     env_name: str = "local-sandbox"
+    sprint_id: Optional[str] = Field(default=None, index=True)
+    sprint_name: Optional[str] = None
+    campaign_owner: str = "qa-lead"
     owner: str = "qa-lead"
+    version: int = 1
+    lease_owner: Optional[str] = None
+    lease_expires_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
 
@@ -271,4 +285,15 @@ class DecisionLogRow(SQLModel, table=True):
     owner: str = "system"
     superseded_by: Optional[str] = None
     stale_flag: bool = False
+    created_at: datetime = Field(default_factory=_now)
+
+
+class ConcurrencyEventRow(SQLModel, table=True):
+    __tablename__ = "concurrency_events"
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    event_type: str = Field(index=True)  # occ_conflict | lease_reclaimed | lease_contention
+    entity: str = Field(index=True)
+    record_id: str = Field(index=True)
+    detail: str = ""
     created_at: datetime = Field(default_factory=_now)

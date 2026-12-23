@@ -34,6 +34,7 @@ export type EnvironmentProfile = {
   auth_persona: string;
   health_path: string;
   is_default: boolean;
+  is_prod?: boolean;
 };
 
 export type NfrSuiteReport = {
@@ -148,6 +149,43 @@ export type JiraIssue = {
   status: string;
   description?: string;
   acceptance_criteria?: string[];
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  sprint_state?: string | null;
+  assignee?: string;
+  sprint_mapping_note?: string | null;
+};
+
+export type SprintInfo = {
+  id: string;
+  name: string;
+  state: "active" | "future" | "closed" | string;
+  goal?: string;
+  story_count?: number;
+  story_keys?: string[];
+};
+
+export type SprintReadiness = {
+  sprint_id: string;
+  sprint_name: string;
+  sprint_state: string;
+  readiness_verdict: "ready" | "attention_needed" | "blocked";
+  total_stories: number;
+  verified_stories: number;
+  blocked_stories: number;
+  uncovered_stories: number;
+  unexecuted_stories: number;
+  missing_testability_stories: number;
+  pending_qa_activities: string[];
+  stories: Array<{
+    key: string;
+    summary: string;
+    jira_status: string;
+    assignee: string;
+    readiness_state: string;
+    linked_tests: number;
+    executed_runs: number;
+  }>;
 };
 
 export type PipelineResult = {
@@ -274,6 +312,9 @@ export type CampaignDefinitionItem = {
   story_keys: string[];
   risk_scope: "P0-only" | "P0+P1" | "full";
   env_name: string;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  campaign_owner?: string;
   owner: string;
   created_at: string;
   latest_run?: CampaignRunItem | null;
@@ -330,17 +371,111 @@ export type SubagentAssignmentEvent = {
   status: "started" | "completed" | "blocked" | "failed";
   turns_used: number;
   repair_attempts: number;
+  fallback_used?: boolean;
+  latency_ms?: number;
 };
 
 export type SubagentRunTrace = {
   run_id: string;
   final_verdict: string;
   events: SubagentAssignmentEvent[];
+  fallback_count?: number;
+  total_latency_ms?: number;
   created_at: string;
 };
 
+export type DashboardMetricCard = {
+  value: number;
+  numerator: number;
+  denominator: number;
+  window: string;
+  source: string;
+  timestamp: string;
+};
+
+export type DashboardActionItem = {
+  id: string;
+  category: "operational_alert" | "qa_workflow";
+  severity: "critical" | "high" | "medium" | "info";
+  title: string;
+  description: string;
+  source: string;
+  owner: string;
+  recommended_action: string;
+  target_tab: NavTab;
+  timestamp: string;
+};
+
 export type DashboardData = {
+  window?: "24h" | "7d" | "all";
+  last_updated?: string;
   release: ReleaseReport;
+  release_health?: {
+    verdict: string;
+    tests_passed: number;
+    tests_total: number;
+    pass_rate_pct: number;
+    open_risks: number;
+    pending_gates: number;
+    conditions: Array<{ label: string; status: "passed" | "pending" | "blocked" }>;
+    source: string;
+  };
+  action_centre?: DashboardActionItem[];
+  quality_metrics?: {
+    execution_pass_rate: DashboardMetricCard;
+    requirement_coverage: DashboardMetricCard;
+    critical_defects: DashboardMetricCard;
+    automation_stability: DashboardMetricCard;
+  };
+  regression_campaigns?: {
+    total: number;
+    completed: number;
+    in_progress: number;
+    pending: number;
+    items: CampaignDefinitionItem[];
+  };
+  agentic_pipeline_progress?: {
+    run_id?: string | null;
+    jira_key?: string | null;
+    status: string;
+    updated_at?: string | null;
+    steps: Array<{ step_id: string; title: string; state: string }>;
+  };
+  coverage?: {
+    covered: number;
+    needs_attention: number;
+    not_tested: number;
+    total: number;
+    coverage_pct: number;
+    source: string;
+  };
+  recent_activity?: Array<{
+    id: string;
+    timestamp: string;
+    kind: string;
+    title: string;
+    detail: string;
+    source: string;
+    target_tab: NavTab;
+  }>;
+  next_best_actions?: Array<{
+    title: string;
+    action: string;
+    target_tab: NavTab;
+    severity: string;
+  }>;
+  observability?: {
+    latest_trace?: SubagentRunTrace | null;
+    fallback_count: number;
+    total_latency_ms: number;
+  };
+  environment?: {
+    name: string;
+    base_url: string;
+    is_prod: boolean;
+    status_label: "prod-locked" | "sandbox";
+  };
+  active_sprint_readiness?: SprintReadiness | null;
   counts: Record<string, number>;
   test_types: { manual: number; api: number; sql: number; ui: number };
   flake_free_pct: number;

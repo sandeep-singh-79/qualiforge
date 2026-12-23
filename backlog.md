@@ -111,20 +111,20 @@ Items **21–24 are now implemented** (NFR worker depth, 3-sub-tab `NfrView`, an
   4. [x] **30) Expanded blast-radius guardrails** — `EnvironmentProfile.is_prod` + `validate_mutation_target(..., is_prod=...)` fail-closed `403` across mutating/NFR/campaign endpoints, plus Playwright third-party SaaS route blocking in [ux_deep_worker.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/nfr/ux_deep_worker.py).
 - **Exit Criteria (DoD):** Verified in [test_phase3a_sprint1.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase3a_sprint1.py) (`111 passed, 1 skipped` full suite, `evals.run_router_eval` `gate_passed: true`, `tsc --noEmit` green).
 
-### Phase 3B — Sprint 2: Sprint-Aware STLC, Dashboard Redesign & Docs
+### Phase 3B — Sprint 2: Sprint-Aware STLC, Dashboard Redesign & Docs *(Implemented)*
 - **Goal:** Deliver sprint-scoped execution & triage, the decision-focused 4-row Dashboard control plane, and up-to-date operator/developer documentation.
 - **Included Items (in order):**
-  1. **41) Sprint-aware test execution, sprint readiness & Requirements triage filters** — `sprint_id`/`sprint_name`/`sprint_state` + `assignee` (`Unassigned` supported) in Jira adapters, Sprint + Assignee filters in [RequirementsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/RequirementsView.tsx), "Load from Sprint" in [CampaignsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/CampaignsView.tsx), and `GET /api/sprints` + `/api/sprints/{id}/readiness`.
-  2. **39) Dashboard Redesign — Decision-Focused STLC Control Plane** — Implement the 4-row dark-navy control-plane layout ([dashboard-redesign-mockup.jpg](/Users/sandeep/Projects/agentic-qa-pipeline/docs/references/dashboard-redesign-mockup.jpg)) in [DashboardView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/DashboardView.tsx) backed by live `/api/dashboard` SQLite/campaign/traceability metrics.
-  3. **38) Documentation & README hardening** — Update README quickstart, architecture docs, RBAC/NFR/Campaigns/Sprint/Dashboard guides, and known limits/failure modes.
-- **Exit Criteria (DoD):** Sprint filtering/campaigns and Dashboard 4-row UI verified via `tsc --noEmit` + Playwright E2E tests, and docs match all live endpoints and flags.
+  1. [x] **41) Sprint-aware test execution, sprint readiness & Requirements triage filters** — `sprint_id`/`sprint_name`/`sprint_state` + `assignee` (`Unassigned` supported, Jira field discovery + pagination + `unknown` fallback) in adapters/models, Sprint + Assignee filters in [RequirementsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/RequirementsView.tsx), "Load from Sprint" + `campaign_owner` in [CampaignsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/CampaignsView.tsx), and `GET /api/sprints` + `/api/sprints/{id}/readiness`.
+  2. [x] **39) Dashboard Redesign — Decision-Focused STLC Control Plane** — Implemented the 4-row dark-navy control-plane layout ([dashboard-redesign-mockup.jpg](/Users/sandeep/Projects/agentic-qa-pipeline/docs/references/dashboard-redesign-mockup.jpg)) in [DashboardView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/DashboardView.tsx) backed by [dashboard.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/dashboard.py) (`window=all|24h|7d`, unfiltered `release_health`, joined defect timestamps, operational vs QA Action Centre, collapsible Subagent Trace, `prod-locked`/`sandbox` badge).
+  3. [x] **38) Documentation & README hardening** — Created [README.md](/Users/sandeep/Projects/agentic-qa-pipeline/README.md) and step-by-step UI walkthrough [USAGE_GUIDE.md](/Users/sandeep/Projects/agentic-qa-pipeline/docs/USAGE_GUIDE.md) with quickstart, architecture, RBAC/run modes, Sprint/Dashboard API contracts, safety guardrails, and known limits/failure modes.
+- **Exit Criteria (DoD):** Verified in [test_phase3b_sprint2.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase3b_sprint2.py) (`117 passed, 1 skipped` full suite, `evals.run_router_eval` `gate_passed: true`, `tsc --noEmit` green).
 
-### Phase 4A — Sprint 3: Concurrency & Continuous Learning Foundations
+### Phase 4A — Sprint 3: Concurrency & Continuous Learning Foundations *(Implemented)*
 - **Goal:** Make shared blackboard writes safe under parallel worker execution and structure bootstrap/rejection signals for self-improvement.
 - **Included Items:**
-  1. **29) Concurrency hardening** — Expand OCC version checks, lease ownership/TTL, contention metrics, and arbiter merge controls ([models.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/models.py), [hardening.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/hardening.py)).
-  2. **32) Cold-start + continuous learning polish** — Improve bootstrap inference for new projects and structure HITL rejection-tag capture into reusable knowledge candidates ([planning_memory.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/planning_memory.py)).
-- **Exit Criteria (DoD):** Concurrent edit conflict tests pass deterministically; bootstrap and rejection-tag pipelines emit structured candidates.
+  1. [x] **29) Concurrency hardening** — Added `expected_version` OCC + `current_version` hints + unified `409 Conflict` (`OCC_CONFLICT`) envelope across mutating endpoints, `CampaignDefinition` version/lease columns, atomic `acquire_lease`/`renew_lease`/`release_lease` with TTL reclaim, and `ConcurrencyEventRow` metrics in `/api/dashboard` `observability.concurrency` ([db.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/db.py), [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py)).
+  2. [x] **32) Cold-start + continuous learning polish** — Added read-only `discover_target_profile` + `POST /api/environments/discover` with per-probe timeout & partial-result diagnostics ([explorer.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/runners/explorer.py)), `REJECTION_TAGS` taxonomy validation on defect/heal rejections, `GET /api/learning/candidates`, and `manage_admin`-gated idempotent `POST /api/learning/candidates/{id}/promote` ([planning_memory.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/planning_memory.py)).
+- **Exit Criteria (DoD):** Verified in [test_phase4a_sprint3.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase4a_sprint3.py) (`121 passed, 1 skipped` full suite, `evals.run_router_eval` `gate_passed: true`, `tsc --noEmit` green).
 
 ### Phase 4B — Sprint 4: Autonomous Swarm & Self-Improvement (`v2.3a` / `v2.3b`)
 - **Goal:** Upgrade from hub-and-spoke routing to peer-to-peer blackboard swarm execution and eval-gated self-improvement.
@@ -142,21 +142,21 @@ Items **21–24 are now implemented** (NFR worker depth, 3-sub-tab `NfrView`, an
   4. **42) Modular `_shared` skill policies** *(optional, post-hardening)* — Split [GLOBAL_GUARDRAILS.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/_shared/GLOBAL_GUARDRAILS.md) into selective `evidence_policy.md`, `traceability_policy.md`, and `human_approval_policy.md` prompts with loader-level injection if prompt size/reuse warrants it.
 - **Exit Criteria (DoD):** Single config switch moves from SQLite/local artifacts to team-scale stack; pilot/assessment decision records archived.
 
-21. **NFR Specialists 3-Sub-Tab UI + Security worker depth (Phase 2.1)**
+21. [x] **NFR Specialists 3-Sub-Tab UI + Security worker depth (Phase 2.1 — Implemented)**
     - Split [NfrView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/NfrView.tsx) into 3 sub-tabs (**Security** | **Performance** | **UX & Accessibility**) with a shared target/run header.
-    - Remaining Security depth: Schemathesis OpenAPI property fuzzing + OWASP ZAP baseline scan hook (building on `SEC-FUZZ-02`).
+    - Security depth: Schemathesis OpenAPI property fuzzing + OWASP ZAP baseline scan hook (building on `SEC-FUZZ-02`).
     - Impact: **High** | Effort: **Medium-High** | ROI: **High**
 
-22. **NFR Performance worker depth (Phase 2.1)**
+22. [x] **NFR Performance worker depth (Phase 2.1 — Implemented)**
     - Persistent `baseline_p95_ms` regression store across runs + Locust load script generator alongside k6/HAR-to-k6.
     - Impact: **High** | Effort: **Medium** | ROI: **High**
 
-23. **NFR UX worker depth (Phase 2.1)**
+23. [x] **NFR UX worker depth (Phase 2.1 — Implemented)**
     - Playwright screenshot capture + pixel/layout visual diffing vs. baseline + vision-LLM rubric hook surfaced in the UX & Accessibility sub-tab.
     - Impact: **Medium-High** | Effort: **Medium-High** | ROI: **Medium-High**
 
-24. **Security/ops hardening from v1.5.1 + `ConfigsView` panel**
-    - Complete SQLCipher-at-rest profile + Presidio DLP analyzer profile (building on `redact_dlp` & artifact retention TTL) and surface status + prune controls in [ConfigsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/ConfigsView.tsx).
+24. [x] **Security/ops hardening from v1.5.1 + `ConfigsView` panel (Implemented)**
+    - SQLCipher-at-rest profile + Presidio DLP analyzer profile (building on `redact_dlp` & artifact retention TTL) and status + prune controls in [ConfigsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/ConfigsView.tsx).
     - Impact: **High** | Effort: **Medium** | ROI: **High**
 
 25. **Asynchronous swarm migration (2.3a)**
@@ -406,19 +406,19 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
 
 ### P2 cards
 
-#### 21) NFR Specialists 3-Sub-Tab UI + Security depth
+#### 21) NFR Specialists 3-Sub-Tab UI + Security depth *(Implemented)*
 - **Tasks:** Split [NfrView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/NfrView.tsx) into 3 sub-tabs (**Security** | **Performance** | **UX & Accessibility**) with a shared target/run header; integrate Schemathesis OpenAPI property fuzzing + OWASP ZAP baseline scan hook in [security_worker.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/nfr/security_worker.py) (building on `SEC-FUZZ-02`).
 - **DoD:** `NfrView` renders 3 sub-tabs; Security report includes Schemathesis/ZAP findings alongside OWASP checks.
 
-#### 22) NFR Performance depth
+#### 22) NFR Performance depth *(Implemented)*
 - **Tasks:** Add persistent `baseline_p95_ms` store + regression compare across runs and Locust load script generator in [performance_worker.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/nfr/performance_worker.py) (building on `har_to_k6_script`), surfaced in the Performance sub-tab.
 - **DoD:** Performance gate persists and reports `p95`/`p99` deltas against prior baseline and exports Locust scripts.
 
-#### 23) NFR UX depth
+#### 23) NFR UX depth *(Implemented)*
 - **Tasks:** Capture Playwright screenshots per viewport, compute pixel/layout visual diff vs. baseline, and add vision-LLM rubric hook in [ux_deep_worker.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/nfr/ux_deep_worker.py), surfaced in the UX & Accessibility sub-tab.
 - **DoD:** UX deep report includes multi-viewport screenshots, visual diff %, and keyboard/accessibility verdicts.
 
-#### 24) Security/ops hardening (SQLCipher + Presidio + `ConfigsView` panel)
+#### 24) Security/ops hardening (SQLCipher + Presidio + `ConfigsView` panel) *(Implemented)*
 - **Tasks:** Enable SQLCipher-at-rest profile in [db.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/db.py) and Presidio DLP analyzer profile in [safety.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/safety.py) (building on `redact_dlp` & `enforce_artifact_retention`), plus a **Security & Ops Hardening** card in [ConfigsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/ConfigsView.tsx).
 - **DoD:** At-rest encryption + Presidio DLP + retention controls are configurable/visible in UI and verifiably tested.
 

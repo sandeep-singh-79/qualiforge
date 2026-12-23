@@ -44,6 +44,10 @@ def persist_pipeline_traceability(engine: Engine, out: dict[str, Any]) -> None:
                 spec_hash=spec_hash,
                 status=out.get("status", "planned"),
                 invest_score=invest_score,
+                sprint_id=issue.get("sprint_id"),
+                sprint_name=issue.get("sprint_name"),
+                sprint_state=issue.get("sprint_state"),
+                assignee=issue.get("assignee") or "Unassigned",
             )
             session.add(req)
             session.flush()
@@ -51,6 +55,14 @@ def persist_pipeline_traceability(engine: Engine, out: dict[str, Any]) -> None:
             req.spec_hash = spec_hash
             req.status = out.get("status", req.status)
             req.invest_score = invest_score
+            if "sprint_id" in issue:
+                req.sprint_id = issue.get("sprint_id")
+            if "sprint_name" in issue:
+                req.sprint_name = issue.get("sprint_name")
+            if "sprint_state" in issue:
+                req.sprint_state = issue.get("sprint_state")
+            if issue.get("assignee"):
+                req.assignee = str(issue["assignee"])
             req.version += 1
 
         # 2. SteeringLog (if provided)

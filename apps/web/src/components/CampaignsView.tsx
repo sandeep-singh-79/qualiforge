@@ -31,6 +31,8 @@ export function CampaignsView({
   const [campaignType, setCampaignType] = useState<"sprint_end" | "release_end" | "ad_hoc">("sprint_end");
   const [riskScope, setRiskScope] = useState<"P0-only" | "P0+P1" | "full">("P0+P1");
   const [envName, setEnvName] = useState(environments[0]?.name || "local-sandbox");
+  const [campaignOwner, setCampaignOwner] = useState("qa-lead");
+  const [selectedSprintId, setSelectedSprintId] = useState<string>("");
   const [selectedKeys, setSelectedKeys] = useState<string[]>(issues[0]?.key ? [issues[0].key] : ["SHOP-101"]);
   const [activeCampaignId, setActiveCampaignId] = useState<string>(campaigns[0]?.id || "");
   const [runs, setRuns] = useState<CampaignRunItem[]>([]);
@@ -44,6 +46,22 @@ export function CampaignsView({
   const [statusMsg, setStatusMsg] = useState("");
 
   const activeCamp = campaigns.find((c) => c.id === activeCampaignId) || campaigns[0];
+  const sprintOptions = Array.from(
+    new Map(
+      issues
+        .filter((i) => i.sprint_id && i.sprint_name)
+        .map((i) => [i.sprint_id as string, { id: i.sprint_id as string, name: i.sprint_name as string, state: i.sprint_state || "" }])
+    ).values()
+  );
+
+  function loadFromSprint(sprintId: string) {
+    setSelectedSprintId(sprintId);
+    if (!sprintId) return;
+    const keys = issues.filter((i) => i.sprint_id === sprintId).map((i) => i.key);
+    if (keys.length > 0) setSelectedKeys(keys);
+    const sp = sprintOptions.find((s) => s.id === sprintId);
+    if (sp) setName(`${sp.name} Regression`);
+  }
 
   function toggleKey(key: string) {
     setSelectedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
@@ -60,6 +78,7 @@ export function CampaignsView({
     setLocalError("");
     setStatusMsg("");
     try {
+      const selectedSprint = sprintOptions.find((s) => s.id === selectedSprintId);
       const created = await apiRequest<CampaignDefinitionItem>(`${apiBase}/api/campaigns`, {
         method: "POST",
         body: JSON.stringify({
@@ -68,6 +87,9 @@ export function CampaignsView({
           story_keys: selectedKeys,
           risk_scope: riskScope,
           env_name: envName,
+          sprint_id: selectedSprint?.id || null,
+          sprint_name: selectedSprint?.name || null,
+          campaign_owner: campaignOwner,
         }),
       });
       setActiveCampaignId(created.id);
@@ -207,6 +229,19 @@ export function CampaignsView({
               <option key={env.name} value={env.name}>{env.name}</option>
             ))}
           </select>
+          <select aria-label="Load from Sprint" value={selectedSprintId} onChange={(e) => loadFromSprint(e.target.value)} style={inputStyle}>
+            <option value="">Load from Sprint...</option>
+            {sprintOptions.map((sp) => (
+              <option key={sp.id} value={sp.id}>{sp.name} ({sp.state})</option>
+            ))}
+          </select>
+          <input
+            aria-label="Campaign Owner"
+            placeholder="Campaign Owner"
+            value={campaignOwner}
+            onChange={(e) => setCampaignOwner(e.target.value)}
+            style={{ ...inputStyle, width: 130 }}
+          />
           <button
             onClick={() => void createCampaign()}
             disabled={busy || selectedKeys.length === 0}
@@ -220,6 +255,7 @@ export function CampaignsView({
             <label key={iss.key} style={{ display: "flex", alignItems: "center", gap: 4, background: "#0b1020", padding: "4px 8px", borderRadius: 6, border: "1px solid #1e293b" }}>
               <input type="checkbox" checked={selectedKeys.includes(iss.key)} onChange={() => toggleKey(iss.key)} />
               <span>{iss.key}</span>
+              <span style={{ color: "var(--text-muted)", fontSize: 10 }}>({iss.assignee || "Unassigned"})</span>
             </label>
           ))}
         </div>

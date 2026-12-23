@@ -121,3 +121,78 @@ def explore_site(
         api_operations=ops,
         ui_to_api_links=links,
     )
+
+
+def discover_target_profile(
+    target_url: str,
+    fallback_app: Any = None,
+    timeout_s: float = 2.0,
+) -> dict[str, Any]:
+    """Read-only bootstrap discovery for health, OpenAPI, and auth login routes with partial-result diagnostics."""
+    validate_target_url(target_url)
+    base = target_url.rstrip("/")
+
+    health_candidates = ["/health", "/healthz", "/api/health"]
+    openapi_candidates = ["/openapi.json", "/api/docs/swagger.json", "/swagger.json"]
+    auth_candidates = ["/api/auth/login", "/login", "/auth/token"]
+
+    probe_results: list[dict[str, Any]] = []
+    discovered_health: str | None = None
+    discovered_openapi: str | None = None
+    discovered_auth: list[str] = []
+
+    def _probe(probe_type: str, path: str) -> tuple[str, int | None, str]:
+        try:
+            if fallback_app is not None:
+                c = TestClient(fallback_app)
+                resp = c.get(path)
+            else:
+                with httpx.Client(base_url=base, timeout=timeout_s) as c:
+                    resp = c.get(path)
+            code = resp.status_code
+            if probe_type == "health" and code == 200:
+                return ("discovered", code, "HTTP 200")
+            if probe_type == "openapi" and code == 200:
+                try:
+                    data = resp.json()
+                    if isinstance(data, dict) and ("paths" in data or "openapi" in data or "swagger" in data):
+                        return ("discovered", code, "Valid OpenAPI/Swagger schema")
+                except ValueError:
+                    return ("unknown", code, "Non-JSON response")
+                return ("unknown", code, "JSON missing OpenAPI fields")
+            if probe_type == "auth" and code in {200, 401, 405, 422}:
+                return ("discovered", code, f"Auth route reachable (HTTP {code})")
+            if code in {401, 403}:
+                return ("blocked", code, f"Access blocked (HTTP {code})")
+            return ("unknown", code, f"HTTP {code}")
+        except httpx.TimeoutException as exc:
+            return ("blocked", None, f"Timeout after {timeout_s}s: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            return ("unknown", None, f"Probe error: {exc}")
+
+    for p in health_candidates:
+        st, code, detail = _probe("health", p)
+        probe_results.append({"probe": "health", "path": p, "status": st, "http_status": code, "detail": detail})
+        if st == "discovered" and discovered_health is None:
+            discovered_health = p
+
+    for p in openapi_candidates:
+        st, code, detail = _probe("openapi", p)
+        probe_results.append({"probe": "openapi", "path": p, "status": st, "http_status": code, "detail": detail})
+        if st == "discovered" and discovered_openapi is None:
+            discovered_openapi = f"{base}{p}"
+
+    for p in auth_candidates:
+        st, code, detail = _probe("auth", p)
+        probe_results.append({"probe": "auth", "path": p, "status": st, "http_status": code, "detail": detail})
+        if st == "discovered":
+            discovered_auth.append(p)
+
+    return {
+        "target_url": base,
+        "health_path": discovered_health or "/health",
+        "health_discovered": discovered_health is not None,
+        "openapi_url": discovered_openapi,
+        "auth_routes": discovered_auth,
+        "probe_results": probe_results,
+    }

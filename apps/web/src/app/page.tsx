@@ -80,6 +80,7 @@ export default function HomePage() {
     enforce_target_allowlist: true,
     require_hitl_on_sync: true,
   });
+  const [dashboardWindow, setDashboardWindow] = useState<"all" | "24h" | "7d">("all");
 
   const loadBootstrap = useCallback(async () => {
     setGlobalError("");
@@ -112,7 +113,7 @@ export default function HomePage() {
     try {
       if (activeTab === "dashboard") {
         const [dash, tr] = await Promise.all([
-          apiRequest<DashboardData>(`${API_BASE}/api/dashboard?version=${encodeURIComponent(releaseVersion)}`),
+          apiRequest<DashboardData>(`${API_BASE}/api/dashboard?version=${encodeURIComponent(releaseVersion)}&window=${dashboardWindow}`),
           apiRequest<SubagentRunTrace | null>(`${API_BASE}/api/router/latest-trace`),
         ]);
         setDashboard(dash);
@@ -152,7 +153,7 @@ export default function HomePage() {
     } finally {
       setTabLoading(false);
     }
-  }, [activeTab, releaseVersion]);
+  }, [activeTab, releaseVersion, dashboardWindow]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -375,6 +376,10 @@ export default function HomePage() {
             dashboard={dashboard}
             loading={tabLoading}
             onNewRun={() => setActiveTab("wizard")}
+            onRunNewCampaign={() => setActiveTab("campaigns")}
+            onNavigate={(tab) => setActiveTab(tab)}
+            windowFilter={dashboardWindow}
+            onWindowChange={(w) => setDashboardWindow(w)}
             errorMsg={tabError}
             onRetry={() => void loadActiveTab()}
             latestTrace={latestTrace}

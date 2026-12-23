@@ -1,0 +1,110 @@
+# QualiForge — Step-by-Step End-to-End Usage Guide
+
+This guide walks through the complete QualiForge STLC workflow in the Web UI (`http://localhost:3000`), showing exactly which sidebar tab, dropdown, and button to click at each stage.
+
+---
+
+## Prerequisites
+1. Start the FastAPI backend (`http://127.0.0.1:8000`) and Next.js Web UI (`http://localhost:3000`):
+   ```bash
+   .venv/bin/uvicorn apps.api.main:app --host 127.0.0.1 --port 8000
+   npm --prefix apps/web run dev
+   ```
+2. Open `http://localhost:3000/` in your browser. Use the left sidebar to switch between the 9 workspaces:
+   **Dashboard** (`DB`), **Requirements** (`RQ`), **Test Data** (`TD`), **Verification Wizard** (`QA`), **NFR Specialists** (`NF`), **Campaigns** (`CP`), **Traceability** (`TR`), **Release Readiness** (`RL`), and **Settings & Configs** (`CF`).
+
+---
+
+## Step 1 — Configure Providers, Environments & Guardrails (`Settings & Configs`)
+1. Click **Settings & Configs** (`CF`) in the left sidebar.
+2. **Environment Profiles:**
+   - Verify `local-sandbox` (`http://localhost:8100`) is set as default, or create a new sandbox environment profile.
+   - Any environment flagged **`is_prod = true`** is shown as `prod-locked` and automatically blocks mutating pipeline, NFR, and campaign runs (`HTTP 403`).
+3. **LLM Providers & Integrations:**
+   - Enter API keys (e.g., OpenRouter/OpenAI/Anthropic) or leave empty to run in deterministic offline mode.
+   - Optionally configure Jira, Confluence, or TestRail/Xray/ReportPortal credentials.
+4. **Circuit Breakers & Outbox:**
+   - Review `max_cost_usd_per_run`, `max_tokens_per_run`, and `require_hitl_on_sync`.
+   - If any external Jira/TestRail syncs fail or enter `dead_letter`, inspect and replay them here (or via `POST /api/admin/outbox/replay`).
+
+---
+
+## Step 2 — Review & Triage Stories (`Requirements`)
+1. Click **Requirements** (`RQ`) in the left sidebar.
+2. Click **Refresh Stories** (top right) to pull the latest stories from Jira (or `MockJiraAdapter`).
+3. Use the **Filter by Sprint** dropdown (`All Sprints`, `Active Sprint`, `Backlog`, `Unmapped`, or a specific sprint like `Sprint 24`) and **Filter by Assignee** dropdown (`All Assignees`, `Unassigned`, or a team member) to focus your triage.
+4. Click any story card on the left (e.g. `SHOP-101` or `SHOP-102`) to inspect its Acceptance Criteria, INVEST readiness, and linked tests:
+   - Click **Re-run Ambiguity** to re-score INVEST testability.
+   - If a story is ambiguous (like `SHOP-102`), enter clarification notes in the comment box and post back to Jira.
+   - Use lifecycle buttons (**Mark Superseded** / **Mark Removed** / **Mark Active**) if scope changes.
+   - Click **Verify in Wizard** to jump straight to Step 4 with that story pre-selected.
+
+---
+
+## Step 3 — Inspect or Generate Test Data (`Test Data`)
+1. Click **Test Data** (`TD`) in the left sidebar.
+2. Select a story/requirement to inspect generated **TDM fixtures** (valid, boundary, and negative/RBAC payloads) and **auth personas** (`standard_user`, `admin`, etc.).
+3. If testing against a live resettable sandbox, trigger a fixture reset or copy payloads for manual/exploratory checks.
+
+---
+
+## Step 4 — Run the 7-Stage Story Verification (`Verification Wizard`)
+1. Click **Verification Wizard** (`QA`) in the left sidebar.
+2. **Stage 1 (`1. Select Jira Ticket & Target`):**
+   - Choose a **Jira Ticket** (e.g. `SHOP-101`).
+   - Choose an **Environment Profile** (e.g. `local-sandbox`, or `Custom Target URL` for an allowlisted local/staging URL).
+   - Select **Execution Mode** (`hitl` for Human-in-the-Loop approvals, or `autonomous` if running with `release_lead`/`admin` role).
+   - Optional: add **Extra Story IDs**, an **Extra Edge Case** prompt, or check **Include NFR Testing** to run NFR checks alongside the functional pipeline.
+   - Click **Run Verification** to execute stages 1–6.
+3. **Stages 2–6 (`INVEST Gate` → `Risk Plan` → `AUT Explore` → `Proposals` → `5x5 Execute`):**
+   - Click through the stage pills at the top of the wizard to inspect the INVEST breakdown, Risk-Based Test Plan (`P0`/`P1`/`P2`), discovered UI/API surface, generated test proposals (manual + API/SQL/UI), and 5x5 flakiness results.
+   - If a story fails INVEST (e.g. `SHOP-102`), the pipeline pauses at `needs_po_clarification` and surfaces the exact PO questions.
+4. **Stage 7 (`Defect & Healer`):**
+   - For any failed test, review the **DefectDraft** (`cluster_signature`, repro steps, expected vs. actual) and **SelfHealProposal** (anti-weakening validated diff).
+   - Click **Approve** (enqueues/flushes to Jira via `SyncOutbox`) or **Reject** (optionally tagging `false_positive`, `weak_assertion`, `wrong_layer`, `missing_edge_case`, or `other` to feed the learning candidates queue).
+
+---
+
+## Step 5 — Run Non-Functional Testing (`NFR Specialists`)
+1. Click **NFR Specialists** (`NF`) in the left sidebar.
+2. Select your target environment/URL and switch across the 3 specialist sub-tabs:
+   - **Security:** Run OWASP API/auth probes and inspect findings (`critical`/`high` counts + evidence) or import SARIF.
+   - **Performance:** Run `smoke` / `load` / `stress` / `soak` probes, view `p50`/`p90`/`p95`/`p99` & RPS vs. baseline, convert HAR files to k6 scripts, or import `k6` JSON / JMeter results.
+   - **UX & Accessibility:** Run heuristic checks or **Deep UX Audit** (Playwright desktop/mobile + `axe-core` WCAG + visual diffing).
+
+---
+
+## Step 6 — Execute Sprint or Release Regression (`Campaigns`)
+1. Click **Campaigns** (`CP`) in the left sidebar.
+2. In **Create Regression Campaign**:
+   - Use **Load from Sprint** (e.g. `Sprint 24 (active)`) to auto-populate `story_keys` and campaign name, or check/uncheck individual stories (each shows its Jira `assignee`).
+   - Set **Campaign Type** (`Sprint-End`, `Release-End`, `Ad-Hoc`), **Risk Scope** (`P0-only`, `P0+P1`, `Full`), **Campaign Environment**, and **Campaign Owner**.
+   - Click **Create Campaign**.
+3. Click **Run Now** on the created campaign to execute all scoped stories and compute the campaign verdict (`GO`, `CONDITIONAL`, `NO-GO`).
+4. For manual or external CI runs:
+   - Click **Export Package** to download/copy manual test steps.
+   - Paste JSON results and click **Import Results** (idempotent by payload hash or explicit `idempotency_key`) to ingest external TestRail/Xray/ReportPortal outcomes.
+   - Authorized roles can apply a **Verdict Override** with an audit reason.
+
+---
+
+## Step 7 — Inspect End-to-End Links (`Traceability`)
+1. Click **Traceability** (`TR`) in the left sidebar.
+2. Filter by Jira ticket or inspect the `Requirement → TestPlan → Spec/Code → TestCase → TestRun → Defect` graph, artifact bundle paths, and synced external bug keys.
+
+---
+
+## Step 8 — Evaluate & Sign Off Release (`Release Readiness`)
+1. Click **Release Readiness** (`RL`) in the left sidebar.
+2. Review the deterministic **Go / Conditional-Go / No-Go** verdict, P0 coverage %, P0 pass rate, open P0/P1 defects, stale P0 tests, and NFR/a11y blockers.
+3. If needed, record a time-bound **Release Waiver** (requires `release_lead` or `admin` role) or generate/publish the **Release Briefing**.
+
+---
+
+## Step 9 — Monitor Control Plane (`Dashboard`)
+1. Click **Dashboard** (`DB`) in the left sidebar at any time for the executive overview:
+   - **Header:** Check the active environment badge (`sandbox` vs `prod-locked`), switch the **Dashboard Time Window** (`All Time`, `Last 24 Hours`, `Last 7 Days` — filters Recent Activity & time-scoped metrics without altering Release Health or active Campaigns), or click **Run New Campaign**.
+   - **A. Release Health & B. Action Centre:** Review release conditions and click **Review →** on `OPS ALERT` (outbox failures -> `Settings & Configs`) or `QA WORKFLOW` items (clarifications -> `Requirements`, NFR -> `NFR Specialists`).
+   - **C. Quality Metrics, G. Regression Campaigns, D. Agentic Pipeline Progress, E. Coverage, F. Recent Activity & Next Best Action:** Track live numerators/denominators and click **View Details →** to jump directly to the next highest-priority action.
+   - **Active Sprint Strip:** View the active sprint's separate readiness counts (`Verified`, `Blocked`, `Uncovered`, `Unexecuted`) and click **Inspect Stories →** or **View Sprint Runs →**.
+   - **Subagent Assignment Trace (collapsible):** Expand at the bottom to inspect skill routing, `fallback_count`, and `total_latency_ms` (click **Refresh Trace** to pull the latest router run).

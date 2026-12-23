@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
@@ -44,7 +45,8 @@ from packages.core.contracts import (
     ReleaseWaiver,
     SubagentTask,
 )
-from packages.core.db import get_engine, init_db, sqlcipher_runtime_available
+from packages.core.dashboard import build_dashboard_payload, compute_sprint_readiness
+from packages.core.db import ConcurrencyConflictError, get_engine, init_db, update_with_occ, sqlcipher_runtime_available
 from packages.core.environments import (
     delete_environment,
     get_environment,
@@ -55,12 +57,17 @@ from packages.core.environments import (
 from packages.core.models import CampaignDefinition, CampaignRun, Requirement
 from packages.core.outbox import build_idempotency_key, enqueue_sync, flush_outbox, replay_dead_letter_outbox
 from packages.core.planning_memory import (
+    REJECTION_TAGS,
     get_execution_plan,
     list_decisions,
+    list_learning_candidates,
     log_decision,
     plan_seed_from_plan_md,
+    promote_learning_candidate,
+    record_learning_candidate,
     upsert_execution_plan,
 )
+from packages.runners.explorer import discover_target_profile
 from packages.core.retention import enforce_artifact_retention
 from packages.core.tdm import generate_fixtures_for_story, get_auth_persona_pool, reset_tdm_target
 from packages.core.rbac import require_permission
@@ -125,6 +132,8 @@ class RunRequest(BaseModel):
 class DefectDecisionRequest(BaseModel):
     decision: str
     rejection_reason: str | None = None
+    rejection_tag: str | None = None
+    expected_version: int | None = None
     actor_id: str = "local-user"
 
 
@@ -206,6 +215,10 @@ class PlanningUpdateRequest(BaseModel):
 def create_api_app(root_dir: Path | None = None) -> FastAPI:
     base = root_dir or Path(__file__).resolve().parent.parent.parent
     api = FastAPI(title="Agentic QA Pipeline API", version="0.1.0")
+
+    @api.exception_handler(ConcurrencyConflictError)
+    async def _occ_conflict_handler(_request: Request, exc: ConcurrencyConflictError) -> JSONResponse:
+        return JSONResponse(status_code=409, content=exc.to_envelope())
     api.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -479,6 +492,16 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             session.refresh(row)
         return {"jira_key": jira_key, "status": row.status, "invest_score": row.invest_score, "ambiguity_report": report.model_dump()}
 
+    def _parse_expected_version(raw: Any) -> int | None:
+        if raw is None:
+            return None
+        if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+            raise HTTPException(status_code=400, detail="expected_version must be an integer")
+        try:
+            return int(raw)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="expected_version must be an integer") from exc
+
     @api.post("/api/requirements/{jira_key}/status", dependencies=[Depends(require_permission("steer"))])
     async def update_requirement_status(jira_key: str, req: dict) -> dict:
         from sqlmodel import Session, select
@@ -487,6 +510,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         allowed = {"active", "planned", "ready", "needs_po_clarification", "superseded", "removed"}
         if target_status not in allowed:
             raise HTTPException(status_code=400, detail=f"Invalid status '{target_status}'. Allowed: {sorted(allowed)}")
+        expected_ver = _parse_expected_version(req.get("expected_version"))
         with Session(engine) as session:
             row = session.exec(select(Requirement).where(Requirement.jira_key == jira_key)).first()
             if row is None:
@@ -503,12 +527,22 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                     invest_score=0,
                 )
             else:
+                if expected_ver is not None:
+                    new_ver = update_with_occ(
+                        session,
+                        "requirements",
+                        row.id,
+                        expected_ver,
+                        {"status": target_status},
+                    )
+                    session.refresh(row)
+                    return {"jira_key": row.jira_key, "status": row.status, "version": new_ver, "current_version": new_ver}
                 row.status = target_status
                 row.version += 1
             session.add(row)
             session.commit()
             session.refresh(row)
-        return {"jira_key": row.jira_key, "status": row.status, "version": row.version}
+        return {"jira_key": row.jira_key, "status": row.status, "version": row.version, "current_version": row.version}
 
     @api.post("/api/requirements/{jira_key}/comment", dependencies=[Depends(require_permission("steer"))])
     async def post_requirement_comment(jira_key: str, req: dict) -> dict:
@@ -746,13 +780,71 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         )
         return await run_pipeline(req, actor_role=actor_role)
 
+    def _validate_rejection_payload(req: DefectDecisionRequest) -> str | None:
+        if req.rejection_tag is not None:
+            tag = req.rejection_tag.strip().lower()
+            if tag not in REJECTION_TAGS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid rejection_tag '{req.rejection_tag}'. Allowed: {sorted(REJECTION_TAGS)}",
+                )
+            if tag == "other" and not (req.rejection_reason or "").strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="rejection_reason is required when rejection_tag is 'other'.",
+                )
+            return tag
+        return None
+
     @api.post("/api/pipeline/{run_id}/defects/{idempotency_key}/decide", dependencies=[Depends(require_permission("approve_defect"))])
     async def decide_defect(run_id: str, idempotency_key: str, req: DefectDecisionRequest) -> dict:
         if run_id not in run_store:
             raise HTTPException(status_code=404, detail="Run not found")
+        tag = _validate_rejection_payload(req)
         run_data = run_store[run_id]
         for draft in run_data.get("defect_drafts", []):
             if draft["idempotency_key"] == idempotency_key:
+                from sqlmodel import Session, select
+                from packages.core.models import Defect
+
+                # 1) Enforce OCC BEFORE any external/persistent side effects
+                current_version = 1
+                with Session(engine) as session:
+                    db_def = session.exec(select(Defect).where(Defect.idempotency_key == idempotency_key)).first()
+                    if db_def:
+                        if req.expected_version is not None:
+                            current_version = update_with_occ(
+                                session,
+                                "defects",
+                                db_def.id,
+                                int(req.expected_version),
+                                {
+                                    "approval_status": req.decision,
+                                    "approved_by": req.actor_id,
+                                    "rejection_reason": req.rejection_reason,
+                                },
+                            )
+                        else:
+                            db_def.approval_status = req.decision
+                            db_def.approved_by = req.actor_id
+                            db_def.rejection_reason = req.rejection_reason
+                            db_def.version += 1
+                            session.commit()
+                            current_version = db_def.version
+                    else:
+                        actual_ver = int(draft.get("version", 1))
+                        if req.expected_version is not None and int(req.expected_version) != actual_ver:
+                            raise ConcurrencyConflictError(
+                                f"OCC conflict on defect_drafts({idempotency_key}) expected version={req.expected_version}, actual={actual_ver}",
+                                entity="defect_drafts",
+                                record_id=idempotency_key,
+                                expected_version=int(req.expected_version),
+                                actual_version=actual_ver,
+                            )
+                        current_version = actual_ver + 1
+
+                # 2) Execute side effects only after OCC succeeds
+                draft["version"] = current_version
                 draft["approval_status"] = req.decision
                 if req.decision == "approved":
                     enqueue_sync(engine, idempotency_key, "jira", "create_defect", draft)
@@ -766,6 +858,20 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                         draft["external_bug_key"] = matched["external_id"]
                 else:
                     draft["rejection_reason"] = req.rejection_reason
+                    if tag:
+                        draft["rejection_tag"] = tag
+                    if tag or (req.rejection_reason or "").strip():
+                        record_learning_candidate(
+                            engine,
+                            service_scope=run_data.get("jira_key", ""),
+                            run_id=run_id,
+                            jira_key=run_data.get("jira_key", ""),
+                            rejection_tag=tag or "other",
+                            rationale=req.rejection_reason or f"Rejected defect {idempotency_key}",
+                            actor_id=req.actor_id,
+                            entity_type="defect",
+                            entity_key=idempotency_key,
+                        )
                 log_decision(
                     engine,
                     run_id=run_id,
@@ -777,28 +883,56 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                     owner=req.actor_id,
                     alternatives=[idempotency_key],
                 )
-                from sqlmodel import Session, select
-                from packages.core.models import Defect
-                with Session(engine) as session:
-                    db_def = session.exec(select(Defect).where(Defect.idempotency_key == idempotency_key)).first()
-                    if db_def:
-                        db_def.approval_status = req.decision
-                        db_def.approved_by = req.actor_id
-                        db_def.rejection_reason = req.rejection_reason
-                        session.commit()
-                return draft
+                return {**draft, "current_version": current_version}
         raise HTTPException(status_code=404, detail="DefectDraft not found")
 
     @api.post("/api/pipeline/{run_id}/heals/{test_id}/decide", dependencies=[Depends(require_permission("approve_defect"))])
     def decide_heal(run_id: str, test_id: str, req: DefectDecisionRequest) -> dict:
         if run_id not in run_store:
             raise HTTPException(status_code=404, detail="Run not found")
+        tag = _validate_rejection_payload(req)
         run_data = run_store[run_id]
         for heal in run_data.get("heal_proposals", []):
             if heal["test_id"] == test_id:
                 if req.decision == "approved" and not heal.get("anti_weakening_passed", True):
                     raise HTTPException(status_code=400, detail="Cannot approve heal that failed anti-weakening gate")
+                actual_ver = int(heal.get("version", 1))
+                if req.expected_version is not None and int(req.expected_version) != actual_ver:
+                    from sqlmodel import Session
+                    from packages.core.models import ConcurrencyEventRow
+
+                    with Session(engine) as session:
+                        session.add(
+                            ConcurrencyEventRow(
+                                event_type="occ_conflict",
+                                entity="heal_proposals",
+                                record_id=test_id,
+                                detail=f"expected={req.expected_version}, actual={actual_ver}",
+                            )
+                        )
+                        session.commit()
+                    raise ConcurrencyConflictError(
+                        f"OCC conflict on heal_proposals({test_id}) expected version={req.expected_version}, actual={actual_ver}",
+                        entity="heal_proposals",
+                        record_id=test_id,
+                        expected_version=int(req.expected_version),
+                        actual_version=actual_ver,
+                    )
+                new_ver = actual_ver + 1
+                heal["version"] = new_ver
                 heal["approval_status"] = req.decision
+                if req.decision == "rejected" and (tag or (req.rejection_reason or "").strip()):
+                    record_learning_candidate(
+                        engine,
+                        service_scope=run_data.get("jira_key", ""),
+                        run_id=run_id,
+                        jira_key=run_data.get("jira_key", ""),
+                        rejection_tag=tag or "other",
+                        rationale=req.rejection_reason or f"Rejected heal {test_id}",
+                        actor_id=req.actor_id,
+                        entity_type="heal",
+                        entity_key=test_id,
+                    )
                 log_decision(
                     engine,
                     run_id=run_id,
@@ -810,7 +944,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                     owner=req.actor_id,
                     alternatives=[test_id],
                 )
-                return heal
+                return {**heal, "current_version": new_ver}
         raise HTTPException(status_code=404, detail="SelfHealProposal not found")
 
     @api.get("/api/traceability")
@@ -834,31 +968,28 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         return [s.model_dump() for s in propose_story_split(issue)]
 
     @api.get("/api/dashboard")
-    def get_dashboard(version: str = "v1.0") -> dict:
-        trace = get_traceability_graph(engine)
-        rel = evaluate_release_readiness(engine, version, waivers=waivers_store, artifact_dir=base / "artifacts")
-        runs = trace["runs"]
-        flake_free = sum(1 for r in runs if r["passed_count"] == r["total_runs"])
-        flake_free_pct = round((flake_free / len(runs) * 100.0), 1) if runs else 100.0
-        tests = trace["tests"]
-        by_type = {
-            "manual": sum(1 for t in tests if t["test_type"] == "manual"),
-            "api": sum(1 for t in tests if t["test_type"] == "api"),
-            "sql": sum(1 for t in tests if t["test_type"] == "sql"),
-            "ui": sum(1 for t in tests if t["test_type"] in ("ui", "a11y")),
-        }
-        return {
-            "release": rel.model_dump(),
-            "counts": trace["counts"],
-            "test_types": by_type,
-            "flake_free_pct": flake_free_pct,
-            "configured_providers": sum(1 for p in secrets.list_masked_providers() if p["configured"]),
-            "configured_integrations": sum(1 for i in secrets.list_masked_integrations() if i["configured"]),
-            "circuit_breakers": router.get_circuit_breakers().model_dump(),
-            "recent_requirements": trace["requirements"][-5:],
-            "recent_defects": trace["defects"][-5:],
-            "latest_nfr": get_latest_nfr_report(engine),
-        }
+    async def get_dashboard(version: str = "v1.0", window: str = "all") -> dict:
+        if window not in {"24h", "7d", "all"}:
+            raise HTTPException(status_code=400, detail="Invalid window. Use '24h', '7d', or 'all'.")
+        active_sprint_readiness: dict[str, Any] | None = None
+        try:
+            sprints = await jira.list_sprints()
+            active_sp = next((s for s in sprints if str(s.get("state", "")).lower() == "active"), None)
+            if active_sp:
+                active_sprint_readiness = await compute_sprint_readiness(engine, jira, str(active_sp["id"]))
+        except Exception:  # noqa: BLE001
+            active_sprint_readiness = None
+        return build_dashboard_payload(
+            engine,
+            version=version,
+            window=window,
+            waivers=waivers_store,
+            artifact_dir=base / "artifacts",
+            configured_providers=sum(1 for p in secrets.list_masked_providers() if p["configured"]),
+            configured_integrations=sum(1 for i in secrets.list_masked_integrations() if i["configured"]),
+            circuit_breakers=router.get_circuit_breakers().model_dump(),
+            active_sprint_readiness=active_sprint_readiness,
+        )
 
     @api.get("/api/planning/current", dependencies=[Depends(require_permission("run_pipeline"))])
     def get_current_planning(run_id: str) -> dict | None:
@@ -1394,7 +1525,9 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         if not story_keys:
             raise HTTPException(status_code=400, detail="At least one story_key is required")
         env_name = str(req.get("env_name", "local-sandbox")).strip() or "local-sandbox"
-        owner = str(req.get("owner", "qa-lead")).strip() or "qa-lead"
+        campaign_owner = str(req.get("campaign_owner") or req.get("owner") or "qa-lead").strip() or "qa-lead"
+        sprint_id = str(req.get("sprint_id")).strip() if req.get("sprint_id") else None
+        sprint_name = str(req.get("sprint_name")).strip() if req.get("sprint_name") else None
         with Session(engine) as session:
             row = CampaignDefinition(
                 name=name,
@@ -1402,7 +1535,10 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 story_keys_json=json.dumps(story_keys),
                 risk_scope=risk_scope,
                 env_name=env_name,
-                owner=owner,
+                sprint_id=sprint_id,
+                sprint_name=sprint_name,
+                campaign_owner=campaign_owner,
+                owner=campaign_owner,
             )
             session.add(row)
             session.commit()
@@ -1424,6 +1560,111 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 ).first()
                 out.append(serialize_campaign_definition(d, latest))
             return out
+
+    @api.get("/api/sprints")
+    async def list_sprints() -> dict:
+        sprints = await jira.list_sprints()
+        issues = await jira.list_issues()
+        enriched: list[dict[str, Any]] = []
+        for sp in sprints:
+            sid = sp["id"]
+            matching = [i for i in issues if i.get("sprint_id") == sid]
+            enriched.append(
+                {
+                    **sp,
+                    "story_count": len(matching),
+                    "story_keys": [i["key"] for i in matching],
+                }
+            )
+        unknown_keys = [i["key"] for i in issues if i.get("sprint_state") == "unknown"]
+        backlog_keys = [i["key"] for i in issues if i.get("sprint_state") == "backlog"]
+        return {
+            "sprints": enriched,
+            "backlog_story_keys": backlog_keys,
+            "unmapped_story_keys": unknown_keys,
+            "integration_note": (
+                f"{len(unknown_keys)} issue(s) have unmapped/unknown sprint metadata."
+                if unknown_keys
+                else None
+            ),
+        }
+
+    @api.get("/api/sprints/{sprint_id}/readiness")
+    async def get_sprint_readiness(sprint_id: str) -> dict:
+        result = await compute_sprint_readiness(engine, jira, sprint_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"Sprint '{sprint_id}' not found")
+        return result
+
+    @api.patch("/api/campaigns/{campaign_id}", dependencies=[Depends(require_permission("run_pipeline"))])
+    def patch_campaign(campaign_id: str, req: dict) -> dict:
+        from sqlmodel import Session
+
+        with Session(engine) as session:
+            camp = session.get(CampaignDefinition, campaign_id)
+            if camp is None:
+                raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found")
+            updates: dict[str, object] = {}
+            if "name" in req and str(req["name"]).strip():
+                updates["name"] = str(req["name"]).strip()
+            if "risk_scope" in req:
+                rs = str(req["risk_scope"]).strip()
+                if rs not in {"P0-only", "P0+P1", "full"}:
+                    raise HTTPException(status_code=400, detail="Invalid risk_scope")
+                updates["risk_scope"] = rs
+            if "story_keys" in req:
+                keys = [str(k).strip() for k in (req["story_keys"] or []) if str(k).strip()]
+                if not keys:
+                    raise HTTPException(status_code=400, detail="At least one story_key is required")
+                updates["story_keys_json"] = json.dumps(keys)
+            if "campaign_owner" in req and str(req["campaign_owner"]).strip():
+                co = str(req["campaign_owner"]).strip()
+                updates["campaign_owner"] = co
+                updates["owner"] = co
+            expected_ver = _parse_expected_version(req.get("expected_version"))
+            if expected_ver is not None:
+                new_ver = update_with_occ(session, "campaign_definitions", camp.id, expected_ver, updates)
+                session.refresh(camp)
+            else:
+                for col, val in updates.items():
+                    setattr(camp, col, val)
+                camp.version += 1
+                session.add(camp)
+                session.commit()
+                session.refresh(camp)
+                new_ver = camp.version
+            out = serialize_campaign_definition(camp)
+            out["current_version"] = new_ver
+            return out
+
+    @api.post("/api/environments/discover", dependencies=[Depends(require_permission("run_pipeline"))])
+    def discover_environment(req: dict) -> dict:
+        target_url = str(req.get("target_url", "")).strip()
+        if not target_url:
+            raise HTTPException(status_code=400, detail="target_url is required")
+        try:
+            validate_target_url(target_url)
+        except TargetNotAllowedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        use_fallback = sandbox_app if target_url.rstrip("/") == "http://localhost:8100" else None
+        return discover_target_profile(target_url, fallback_app=use_fallback, timeout_s=float(req.get("timeout_s", 2.0)))
+
+    @api.get("/api/learning/candidates", dependencies=[Depends(require_permission("read"))])
+    def get_learning_candidates(include_promoted: bool = True) -> list[dict]:
+        return list_learning_candidates(engine, include_promoted=include_promoted)
+
+    @api.post("/api/learning/candidates/{candidate_id}/promote", dependencies=[Depends(require_permission("manage_admin"))])
+    def promote_candidate_endpoint(candidate_id: str, req: dict | None = None) -> dict:
+        actor = str((req or {}).get("actor_id", "admin")).strip() or "admin"
+        promoted = promote_learning_candidate(
+            engine,
+            candidate_id,
+            actor_id=actor,
+            knowledge_map_path=base / "KNOWLEDGE_MAP.md",
+        )
+        if promoted is None:
+            raise HTTPException(status_code=404, detail=f"Learning candidate '{candidate_id}' not found")
+        return promoted
 
     @api.post("/api/campaigns/{campaign_id}/run", dependencies=[Depends(require_permission("run_pipeline"))])
     async def trigger_campaign_run(campaign_id: str, req: dict | None = None) -> dict:

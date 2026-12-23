@@ -49,7 +49,12 @@ def serialize_campaign_definition(row: CampaignDefinition, latest_run: CampaignR
         "story_keys": json.loads(row.story_keys_json or "[]"),
         "risk_scope": row.risk_scope,
         "env_name": row.env_name,
+        "sprint_id": row.sprint_id,
+        "sprint_name": row.sprint_name,
+        "campaign_owner": row.campaign_owner or row.owner,
         "owner": row.owner,
+        "version": row.version,
+        "lease_owner": row.lease_owner,
         "created_at": row.created_at.isoformat(),
         "latest_run": serialize_campaign_run(latest_run) if latest_run else None,
     }

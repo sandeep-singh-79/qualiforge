@@ -32,7 +32,11 @@ def _extract_acceptance_criteria(desc_text: str) -> list[str]:
     return acs
 
 
-def _normalize_jira_issue(data: dict, fallback_project: str = "") -> dict:
+def _normalize_jira_issue(
+    data: dict,
+    fallback_project: str = "",
+    sprint_field_id: str | None = None,
+) -> dict:
     fields = data.get("fields", {})
     desc_text = _extract_adf_text(fields.get("description", "")).strip()
     raw_comments = (fields.get("comment") or {}).get("comments", []) if isinstance(fields.get("comment"), dict) else []
@@ -41,6 +45,32 @@ def _normalize_jira_issue(data: dict, fallback_project: str = "") -> dict:
         for c in raw_comments
         if isinstance(c, dict)
     ]
+    assignee_obj = fields.get("assignee")
+    assignee = (assignee_obj.get("displayName") if isinstance(assignee_obj, dict) else None) or "Unassigned"
+
+    sprint_id: str | None = None
+    sprint_name: str = "Unmapped"
+    sprint_state: str = "unknown"
+    sprint_mapping_note: str | None = None
+
+    candidate_key = "sprint" if "sprint" in fields else (sprint_field_id if sprint_field_id and sprint_field_id in fields else ("customfield_10020" if "customfield_10020" in fields else None))
+    if candidate_key is not None:
+        raw_sprint = fields.get(candidate_key)
+        sprint_list = [raw_sprint] if isinstance(raw_sprint, dict) else (raw_sprint if isinstance(raw_sprint, list) else [])
+        sprint_dicts = [s for s in sprint_list if isinstance(s, dict)]
+        if sprint_dicts:
+            chosen = next((s for s in sprint_dicts if str(s.get("state", "")).lower() == "active"), sprint_dicts[-1])
+            sprint_id = str(chosen.get("id")) if chosen.get("id") is not None else None
+            sprint_name = str(chosen.get("name") or sprint_id or "Active Sprint")
+            sprint_state = str(chosen.get("state") or "active").lower()
+        elif raw_sprint == [] or (raw_sprint is None and sprint_field_id is not None):
+            sprint_name = "Backlog"
+            sprint_state = "backlog"
+        else:
+            sprint_mapping_note = "Sprint metadata unavailable or unmapped in Jira response."
+    else:
+        sprint_mapping_note = "Sprint field not present in Jira field schema; preserved as unknown."
+
     return {
         "key": data["key"],
         "project": fields.get("project", {}).get("key", fallback_project),
@@ -49,6 +79,11 @@ def _normalize_jira_issue(data: dict, fallback_project: str = "") -> dict:
         "description": desc_text,
         "acceptance_criteria": _extract_acceptance_criteria(desc_text),
         "comments": comments,
+        "assignee": assignee,
+        "sprint_id": sprint_id,
+        "sprint_name": sprint_name,
+        "sprint_state": sprint_state,
+        "sprint_mapping_note": sprint_mapping_note,
     }
 
 
@@ -58,6 +93,28 @@ class LiveJiraAdapter:
         self.auth = (email, api_token)
         self.engine = engine
         self._idempotency_map: dict[str, str] = {}
+        self._sprint_field_id: str | None = None
+        self._sprint_field_discovered: bool = False
+
+    async def _discover_sprint_field_id(self) -> str | None:
+        if self._sprint_field_discovered:
+            return self._sprint_field_id
+        self._sprint_field_discovered = True
+        try:
+            async with httpx.AsyncClient(timeout=10.0, auth=self.auth) as client:
+                res = await client.get(f"{self.base_url}/rest/api/3/field")
+                if res.status_code == 200:
+                    for fld in res.json():
+                        if not isinstance(fld, dict):
+                            continue
+                        schema_custom = (fld.get("schema") or {}).get("custom", "")
+                        name = str(fld.get("name", "")).strip().lower()
+                        if "gh-sprint" in str(schema_custom) or name == "sprint":
+                            self._sprint_field_id = str(fld.get("id"))
+                            break
+        except Exception:  # noqa: BLE001
+            self._sprint_field_id = None
+        return self._sprint_field_id
 
     def _lookup_idempotency(self, key: str) -> str | None:
         if key in self._idempotency_map:
@@ -75,22 +132,66 @@ class LiveJiraAdapter:
             save_connector_external_id(self.engine, "jira", key, ext_id)
 
     async def get_issue(self, key: str) -> dict:
+        sprint_fld = await self._discover_sprint_field_id()
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
             res = await client.get(f"{self.base_url}/rest/api/3/issue/{key}")
             res.raise_for_status()
             data = res.json()
-        return _normalize_jira_issue(data)
+        return _normalize_jira_issue(data, sprint_field_id=sprint_fld)
 
     async def list_issues(self, project_key: str | None = None) -> list[dict]:
+        sprint_fld = await self._discover_sprint_field_id()
+        fields_param = "summary,description,status,project,comment,assignee,sprint"
+        if sprint_fld:
+            fields_param += f",{sprint_fld}"
+        elif "customfield_10020" not in fields_param:
+            fields_param += ",customfield_10020"
         jql = f'project = "{project_key}" ORDER BY updated DESC' if project_key else "ORDER BY updated DESC"
+
+        all_issues: list[dict] = []
+        next_page_token: str | None = None
+        start_at = 0
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
-            res = await client.get(
-                f"{self.base_url}/rest/api/3/search/jql",
-                params={"jql": jql, "maxResults": 25, "fields": "summary,description,status,project,comment"},
-            )
-            res.raise_for_status()
-            issues = res.json().get("issues", [])
-        return [_normalize_jira_issue(i, fallback_project=project_key or "") for i in issues]
+            for _ in range(20):
+                params: dict[str, Any] = {"jql": jql, "maxResults": 100, "fields": fields_param}
+                if next_page_token:
+                    params["nextPageToken"] = next_page_token
+                elif start_at > 0:
+                    params["startAt"] = start_at
+                res = await client.get(f"{self.base_url}/rest/api/3/search/jql", params=params)
+                res.raise_for_status()
+                body = res.json()
+                page_issues = body.get("issues", [])
+                all_issues.extend(page_issues)
+
+                token = body.get("nextPageToken")
+                is_last = body.get("isLast")
+                if token:
+                    next_page_token = str(token)
+                    continue
+                total = body.get("total")
+                if isinstance(total, int) and len(all_issues) < total and page_issues:
+                    start_at += len(page_issues)
+                    continue
+                if is_last is False and page_issues:
+                    start_at += len(page_issues)
+                    continue
+                break
+
+        return [_normalize_jira_issue(i, fallback_project=project_key or "", sprint_field_id=sprint_fld) for i in all_issues]
+
+    async def list_sprints(self) -> list[dict]:
+        issues = await self.list_issues()
+        seen: dict[str, dict] = {}
+        for iss in issues:
+            sid = iss.get("sprint_id")
+            if sid and sid not in seen:
+                seen[sid] = {
+                    "id": sid,
+                    "name": iss.get("sprint_name") or sid,
+                    "state": iss.get("sprint_state") or "active",
+                }
+        return list(seen.values())
 
     async def list_delivered_issues(self, project_key: str) -> list[dict]:
         jql = f'project = "{project_key}" AND statusCategory = Done ORDER BY updated DESC'

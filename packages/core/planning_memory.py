@@ -1,6 +1,7 @@
 """Execution plan scratchpad + decision ledger persistence helpers."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy import and_
 from sqlmodel import Session, select
 
-from packages.core.models import DecisionLogRow, ExecutionPlanRow, _now
+from packages.core.models import DecisionLogRow, ExecutionPlanRow, MemoryEntry, _now
 
 
 def _loads_list(raw: str) -> list[Any]:
@@ -196,3 +197,116 @@ def list_decisions(
             }
         )
     return out
+
+
+REJECTION_TAGS: set[str] = {
+    "false_positive",
+    "weak_assertion",
+    "wrong_layer",
+    "missing_edge_case",
+    "other",
+}
+
+
+def record_learning_candidate(
+    engine: Engine,
+    *,
+    service_scope: str,
+    run_id: str,
+    jira_key: str,
+    rejection_tag: str,
+    rationale: str,
+    actor_id: str,
+    entity_type: str = "defect",
+    entity_key: str = "",
+) -> dict[str, Any]:
+    """Persist a structured HITL rejection feedback candidate in MemoryEntry."""
+    tag = rejection_tag.strip().lower()
+    if tag not in REJECTION_TAGS:
+        raise ValueError(f"Invalid rejection_tag '{rejection_tag}'. Allowed: {sorted(REJECTION_TAGS)}")
+    provenance = {
+        "run_id": run_id,
+        "jira_key": jira_key,
+        "rejection_tag": tag,
+        "entity_type": entity_type,
+        "entity_key": entity_key,
+        "actor_id": actor_id,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+    }
+    content = f"[{tag}] ({entity_type}:{entity_key or jira_key}) {rationale.strip()}"
+    with Session(engine) as session:
+        row = MemoryEntry(
+            tier="procedural_candidate",
+            service_scope=service_scope or jira_key,
+            content=content,
+            confidence=0.8,
+            provenance_json=json.dumps(provenance),
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _serialize_candidate(row)
+
+
+def _serialize_candidate(row: MemoryEntry) -> dict[str, Any]:
+    try:
+        prov = json.loads(row.provenance_json or "{}")
+    except json.JSONDecodeError:
+        prov = {}
+    return {
+        "id": row.id,
+        "tier": row.tier,
+        "service_scope": row.service_scope,
+        "content": row.content,
+        "confidence": row.confidence,
+        "promoted": row.promoted,
+        "promoted_at": row.promoted_at.isoformat() if row.promoted_at else None,
+        "promoted_by": row.promoted_by,
+        "provenance": prov,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+def list_learning_candidates(engine: Engine, *, include_promoted: bool = True) -> list[dict[str, Any]]:
+    with Session(engine) as session:
+        stmt = select(MemoryEntry).where(MemoryEntry.tier == "procedural_candidate")
+        if not include_promoted:
+            stmt = stmt.where(MemoryEntry.promoted.is_(False))  # type: ignore[attr-defined]
+        rows = session.exec(stmt.order_by(MemoryEntry.created_at.desc())).all()  # type: ignore[arg-type]
+    return [_serialize_candidate(r) for r in rows]
+
+
+def promote_learning_candidate(
+    engine: Engine,
+    candidate_id: str,
+    *,
+    actor_id: str,
+    knowledge_map_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Promote a learning candidate idempotently (SQLite is source of truth; KNOWLEDGE_MAP.md is projection)."""
+    with Session(engine) as session:
+        row = session.get(MemoryEntry, candidate_id)
+        if row is None or row.tier != "procedural_candidate":
+            return None
+        if not row.promoted:
+            now = datetime.now(timezone.utc)
+            row.promoted = True
+            row.promoted_at = now
+            row.promoted_by = actor_id
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+        result = _serialize_candidate(row)
+
+    if knowledge_map_path is not None:
+        prov = result.get("provenance") or {}
+        marker = f"<!-- candidate:{candidate_id} -->"
+        existing_md = knowledge_map_path.read_text(encoding="utf-8") if knowledge_map_path.exists() else "# Knowledge Map\n\n"
+        if marker not in existing_md:
+            entry_line = (
+                f"\n- {marker} **{prov.get('rejection_tag', 'rule')}** "
+                f"(run=`{prov.get('run_id', '')}`, by=`{actor_id}`, at=`{result['promoted_at']}`): "
+                f"{result['content']}\n"
+            )
+            knowledge_map_path.write_text(existing_md + entry_line, encoding="utf-8")
+    return result
