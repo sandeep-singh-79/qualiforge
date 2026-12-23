@@ -8,7 +8,7 @@ from typing import Annotated, Any, Callable, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Send
+from langgraph.types import Command, Send
 
 from packages.agents.llm_router import LLMRouter
 from packages.agents.skill_loader import LoadedSkill, list_skill_summaries, load_skill_registry
@@ -18,17 +18,21 @@ from packages.agents.skill_router import (
     resolve_model_for_tier,
     resolve_scoped_tools,
 )
+from packages.agents.swarm_arbiter import deduplicate_swarm_reports, derive_handoff_topic
 from packages.core.contracts import (
     ArtifactRef,
+    BlackboardEvent,
     QAWorkerReport,
     SubagentAssignmentEvent,
     SubagentRunTrace,
     SubagentTask,
+    SwarmHandoffEdge,
 )
 from packages.core.safety import redact_dlp, validate_target_url
 
 MAX_PARALLEL_SUBAGENTS = 3
 MAX_NESTING_DEPTH = 1
+MAX_SWARM_HOPS = 3
 MAX_REPAIR_ATTEMPTS = 2
 
 
@@ -48,6 +52,8 @@ class OrchestratorState(TypedDict, total=False):
     inline_instructions: list[str]
     reports: Annotated[list[QAWorkerReport], operator.add]
     trace_events: Annotated[list[SubagentAssignmentEvent], operator.add]
+    handoff_edges: Annotated[list[SwarmHandoffEdge], operator.add]
+    blackboard_events: Annotated[list[BlackboardEvent], operator.add]
     artifacts_by_id: Annotated[dict[str, ArtifactRef], _merge_artifacts]
     final_verdict: str
     run_trace: dict[str, Any] | None
@@ -58,8 +64,12 @@ class SubagentState(TypedDict, total=False):
     skill_name: str
     task: dict[str, Any]
     nesting_depth: int
+    hop_depth: int
+    visited_skills: list[str]
     reports: Annotated[list[QAWorkerReport], operator.add]
     trace_events: Annotated[list[SubagentAssignmentEvent], operator.add]
+    handoff_edges: Annotated[list[SwarmHandoffEdge], operator.add]
+    blackboard_events: Annotated[list[BlackboardEvent], operator.add]
     artifacts_by_id: Annotated[dict[str, ArtifactRef], _merge_artifacts]
 
 
@@ -377,13 +387,74 @@ def build_skill_router_graph(
             latency_ms=report.latency_ms,
         )
         art_map = {a.artifact_id: a for a in report.artifacts}
+        handoff_target = report.structured_payload.get("handoff_to") if report.status in {"passed", "healed"} else None
+        if handoff_target and handoff_target in skill.metadata.can_handoff_to and handoff_target in skill_registry:
+            hop_depth = int(state.get("hop_depth", 0)) + 1
+            visited = list(state.get("visited_skills", [skill.name]))
+            if hop_depth > MAX_SWARM_HOPS or handoff_target in visited:
+                report.status = "blocked"
+                report.summary = redact_dlp(
+                    f"Halted swarm handoff to '{handoff_target}': hop/cycle limit ({hop_depth}/{MAX_SWARM_HOPS})"
+                )
+                finished_event.status = "blocked"
+                return {
+                    "reports": [report],
+                    "trace_events": [started_event, finished_event],
+                    "artifacts_by_id": art_map,
+                }
+            topic = derive_handoff_topic(skill.name, handoff_target)
+            edge = SwarmHandoffEdge(
+                from_skill=skill.name,
+                to_skill=handoff_target,
+                topic=topic,
+                hop_depth=hop_depth,
+            )
+            bb_ev = BlackboardEvent(
+                event_id=f"bb-{uuid4().hex[:8]}",
+                run_id=run_id,
+                topic=topic,  # type: ignore[arg-type]
+                source_skill=skill.name,
+                target_skill=handoff_target,
+                dedup_key=str(report.structured_payload.get("dedup_key") or ""),
+                payload={"summary": report.summary[:200]},
+            )
+            next_task = SubagentTask(
+                objective=str(report.structured_payload.get("handoff_objective") or f"Handle {topic} from {skill.name}"),
+                env_name=task.env_name,
+                target_url=task.target_url,
+                input_artifacts=list(report.artifacts) or list(task.input_artifacts),
+                output_contract=skill_registry[handoff_target].metadata.output_schema or "QAWorkerReport",
+            ).model_dump()
+            return Command(
+                goto=[
+                    Send(
+                        "skill_subagent_worker",
+                        {
+                            "run_id": run_id,
+                            "skill_name": handoff_target,
+                            "task": next_task,
+                            "nesting_depth": 1,
+                            "hop_depth": hop_depth,
+                            "visited_skills": [*visited, handoff_target],
+                        },
+                    )
+                ],
+                update={
+                    "reports": [report],
+                    "trace_events": [started_event, finished_event],
+                    "handoff_edges": [edge],
+                    "blackboard_events": [bb_ev],
+                    "artifacts_by_id": art_map,
+                },
+            )
         return {"reports": [report], "trace_events": [started_event, finished_event], "artifacts_by_id": art_map}
 
     def synthesizer_node(state: OrchestratorState) -> dict[str, Any]:
         run_id = state.get("run_id") or "router-run"
-        reports = state.get("reports", [])
-        total_tokens = sum(r.tokens_used for r in reports)
-        total_cost = sum(r.cost_usd for r in reports)
+        raw_reports = state.get("reports", [])
+        reports, _deduped_count = deduplicate_swarm_reports(raw_reports)
+        total_tokens = sum(r.tokens_used for r in raw_reports)
+        total_cost = sum(r.cost_usd for r in raw_reports)
         llm_router.check_budget(total_cost, total_tokens)
 
         if any(r.status in {"failed", "blocked"} for r in reports):
@@ -394,6 +465,9 @@ def build_skill_router_graph(
             run_id=run_id,
             final_verdict=verdict,
             events=list(state.get("trace_events", [])),
+            handoff_edges=list(state.get("handoff_edges", [])),
+            blackboard_events=list(state.get("blackboard_events", [])),
+            deduped_count=_deduped_count,
             fallback_count=sum(1 for r in reports if r.fallback_used),
             total_latency_ms=round(sum(r.latency_ms for r in reports), 2),
         ).model_dump()

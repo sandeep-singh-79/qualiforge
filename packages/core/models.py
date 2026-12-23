@@ -297,3 +297,19 @@ class ConcurrencyEventRow(SQLModel, table=True):
     record_id: str = Field(index=True)
     detail: str = ""
     created_at: datetime = Field(default_factory=_now)
+
+
+class OptimizerProposalRow(SQLModel, table=True):
+    __tablename__ = "optimizer_proposals"
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    status: str = Field(default="ready_for_review", index=True)  # ready_for_review | blocked_by_eval | approved | rejected
+    target_file: str = "KNOWLEDGE_MAP.md"
+    diff_text: str = ""
+    proposed_content: str = ""
+    candidate_ids_json: str = "[]"
+    eval_report_json: str = "{}"
+    created_by: str = "optimizer"
+    decided_by: Optional[str] = None
+    decision_reason: Optional[str] = None
+    created_at: datetime = Field(default_factory=_now)

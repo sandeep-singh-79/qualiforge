@@ -344,10 +344,32 @@ class SubagentAssignmentEvent(BaseModel):
     latency_ms: float = 0.0
 
 
+class BlackboardEvent(BaseModel):
+    event_id: str
+    run_id: str
+    topic: Literal["ambiguity.audited", "plan.ready", "execution.failed", "heal.proposed", "defect.drafted"]
+    source_skill: str
+    target_skill: str | None = None
+    dedup_key: str = ""
+    payload: dict = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class SwarmHandoffEdge(BaseModel):
+    from_skill: str
+    to_skill: str
+    topic: str
+    hop_depth: int = 1
+    deduped: bool = False
+
+
 class SubagentRunTrace(BaseModel):
     run_id: str
     final_verdict: str
     events: list[SubagentAssignmentEvent] = Field(default_factory=list)
+    handoff_edges: list[SwarmHandoffEdge] = Field(default_factory=list)
+    blackboard_events: list[BlackboardEvent] = Field(default_factory=list)
+    deduped_count: int = 0
     fallback_count: int = 0
     total_latency_ms: float = 0.0
     created_at: datetime = Field(default_factory=utc_now)

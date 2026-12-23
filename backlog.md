@@ -126,12 +126,12 @@ Items **21–24 are now implemented** (NFR worker depth, 3-sub-tab `NfrView`, an
   2. [x] **32) Cold-start + continuous learning polish** — Added read-only `discover_target_profile` + `POST /api/environments/discover` with per-probe timeout & partial-result diagnostics ([explorer.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/runners/explorer.py)), `REJECTION_TAGS` taxonomy validation on defect/heal rejections, `GET /api/learning/candidates`, and `manage_admin`-gated idempotent `POST /api/learning/candidates/{id}/promote` ([planning_memory.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/planning_memory.py)).
 - **Exit Criteria (DoD):** Verified in [test_phase4a_sprint3.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase4a_sprint3.py) (`121 passed, 1 skipped` full suite, `evals.run_router_eval` `gate_passed: true`, `tsc --noEmit` green).
 
-### Phase 4B — Sprint 4: Autonomous Swarm & Self-Improvement (`v2.3a` / `v2.3b`)
+### Phase 4B — Sprint 4: Autonomous Swarm & Self-Improvement (`v2.3a` / `v2.3b`) *(Implemented)*
 - **Goal:** Upgrade from hub-and-spoke routing to peer-to-peer blackboard swarm execution and eval-gated self-improvement.
 - **Included Items:**
-  1. **25) Asynchronous swarm migration (`2.3a`)** — Typed blackboard event-bus, `can_handoff_to` peer transitions (`Command(goto=...)` in [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py)), and arbiter/dedup gate preventing duplicate defects/syncs.
-  2. **27) Eval-gated self-improvement optimizer (`2.3b`)** — Replay HITL rejections and escaped defects to propose `SKILL.md`/knowledge PR drafts only when Tier-1 mutation + router eval thresholds pass.
-- **Exit Criteria (DoD):** Parallel swarm workers execute peer handoffs without duplicate writes; optimizer PR drafts are blocked if eval scores regress.
+  1. [x] **25) Asynchronous swarm migration (`2.3a`)** — Typed `BlackboardEvent` + `SwarmHandoffEdge`, `Command(goto=Send(...))` peer transitions with `MAX_SWARM_HOPS` + cycle prevention in [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py), and arbiter/dedup gate in [swarm_arbiter.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/swarm_arbiter.py).
+  2. [x] **27) Eval-gated self-improvement optimizer (`2.3b`)** — Replay dataset + eval-gated patch proposer in [optimizer.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/optimizer.py) and `POST /api/optimizer/propose`, `GET /api/optimizer/proposals`, `POST /api/optimizer/proposals/{id}/decide` (`manage_admin` gated) in [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py).
+- **Exit Criteria (DoD):** Verified in [test_phase4b_sprint4.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase4b_sprint4.py), full `pytest` suite, `evals.run_router_eval`, `evals.run_mutation_eval`, and `tsc --noEmit`.
 
 ### Phase 5 — Sprint 5+: Team-Scale Infrastructure & Optional Evaluations
 - **Goal:** Enable multi-team horizontal scaling and run optional architectural/token-efficiency pilots.
@@ -449,7 +449,8 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
 - **Task Breakdown:**
   - Build replay dataset builder in [closed_loop.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/closed_loop.py) ingesting rejected heal diffs, overridden campaign verdicts, and escaped postmortem records.
   - Generate candidate `SKILL.md` / knowledge diff patches and run `evals/run_mutation_eval.py` + `evals/run_router_eval.py` in an isolated sandbox before allowing PR draft creation.
-  - Expose `POST /api/optimizer/propose` (`manage_admin`) and surface candidate diffs + eval deltas for human approval.
+  - Expose `POST /api/optimizer/propose` (`manage_admin`), `GET /api/optimizer/proposals` (`read`), and `POST /api/optimizer/proposals/{id}/decide` (`manage_admin`) to surface candidate diffs + eval deltas for human approval.
+  - **Cadence & Trigger Policy:** Run **on-demand** (`POST /api/optimizer/propose`) or via a **weekly scheduled batch / CI cron** (with an optional `min_candidates` threshold, e.g. `>= 5` unpromoted `MemoryEntry` items, or immediate trigger on escaped production defects)—**never** after every pipeline run (to avoid overfitting and eval/token overhead), and **never** auto-apply patches without `manage_admin` HITL approval.
 - **Acceptance Criteria:**
   - Candidate `SKILL.md` patches that degrade mutation/router eval scores are blocked automatically.
   - Passing candidates emit a reviewable PR diff + before/after eval score report.

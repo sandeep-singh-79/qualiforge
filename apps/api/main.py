@@ -28,6 +28,11 @@ from packages.agents.chatops import parse_chatops_command
 from packages.agents.closed_loop import analyze_escaped_defect, detect_spec_drift
 from packages.agents.graph import build_pipeline_graph
 from packages.agents.llm_router import LLMRouter
+from packages.agents.optimizer import (
+    decide_optimizer_proposal,
+    list_optimizer_proposals,
+    propose_skill_update,
+)
 from packages.agents.release_publisher import publish_release_briefing
 from packages.agents.release_readiness import evaluate_release_readiness
 from packages.agents.skill_graph import build_live_worker_executor, build_skill_router_graph
@@ -1652,6 +1657,45 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     @api.get("/api/learning/candidates", dependencies=[Depends(require_permission("read"))])
     def get_learning_candidates(include_promoted: bool = True) -> list[dict]:
         return list_learning_candidates(engine, include_promoted=include_promoted)
+
+    @api.post("/api/optimizer/propose", dependencies=[Depends(require_permission("manage_admin"))])
+    async def optimizer_propose_endpoint(req: dict | None = None) -> dict:
+        body = req or {}
+        try:
+            return await propose_skill_update(
+                engine,
+                repo_root=base,
+                actor_id=str(body.get("actor_id", "admin")).strip() or "admin",
+                min_candidates=int(body.get("min_candidates", 1)),
+                target_rel_path=str(body.get("target_rel_path", "KNOWLEDGE_MAP.md")),
+                proposed_addition=body.get("proposed_addition"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.get("/api/optimizer/proposals", dependencies=[Depends(require_permission("read"))])
+    def optimizer_list_proposals() -> list[dict]:
+        return list_optimizer_proposals(engine)
+
+    @api.post("/api/optimizer/proposals/{proposal_id}/decide", dependencies=[Depends(require_permission("manage_admin"))])
+    def optimizer_decide_endpoint(proposal_id: str, req: dict) -> dict:
+        decision = str(req.get("decision", "")).strip().lower()
+        actor = str(req.get("actor_id", "admin")).strip() or "admin"
+        reason = req.get("reason")
+        try:
+            out = decide_optimizer_proposal(
+                engine,
+                proposal_id,
+                decision=decision,
+                actor_id=actor,
+                reason=str(reason) if reason is not None else None,
+                repo_root=base,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if out is None:
+            raise HTTPException(status_code=404, detail=f"Optimizer proposal '{proposal_id}' not found")
+        return out
 
     @api.post("/api/learning/candidates/{candidate_id}/promote", dependencies=[Depends(require_permission("manage_admin"))])
     def promote_candidate_endpoint(candidate_id: str, req: dict | None = None) -> dict:
