@@ -1,0 +1,41 @@
+name: QA Pipeline Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  qa-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python deps & Playwright Chromium
+        run: |
+          pip install -e ".[dev]"
+          npm --prefix apps/web ci
+          python -m playwright install chromium --with-deps
+      - name: Run unit & integration tests (strict Playwright)
+        env:
+          QA_REQUIRE_PLAYWRIGHT: "1"
+        run: pytest -v tests/
+      - name: Run Tier-1 mutation eval, router eval & CI PR report
+        run: |
+          python -m packages.cli.main eval
+          python -m evals.run_router_eval
+          CHANGED_FILES=$(git diff --name-only HEAD~1..HEAD 2>/dev/null | tr '\n' ',' | sed 's/,$//' || echo "")
+          python -m packages.cli.main ci --ticket SHOP-101 --pr --changed-files "$CHANGED_FILES" --output-dir artifacts/ci
+      - name: Web UI TypeScript check
+        run: npm --prefix apps/web run typecheck
+      - name: Upload CI JUnit & SARIF artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-pipeline-reports
+          path: artifacts/ci/

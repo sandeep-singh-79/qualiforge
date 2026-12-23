@@ -1,0 +1,97 @@
+# Local EventHub Test Target (MySQL 8 + Express API on :3001 + Next.js UI on :3005)
+# Usage:
+#   1. git clone https://github.com/rahulshettyacademy/eventhub ../eventhub
+#   2. docker-compose -f docker-compose.eventhub.yml up -d
+#   3. Optional NFR tools: docker-compose -f docker-compose.eventhub.yml --profile nfr run --rm nfr-k6 ...
+services:
+  eventhub-db:
+    image: mysql:8.0
+    container_name: eventhub-db
+    environment:
+      MYSQL_ROOT_PASSWORD: eventhub_root
+      MYSQL_DATABASE: eventhub
+    ports:
+      - "3306:3306"
+    volumes:
+      - eventhub_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-peventhub_root"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  eventhub-backend:
+    image: node:20
+    container_name: eventhub-backend
+    working_dir: /app
+    depends_on:
+      eventhub-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://root:eventhub_root@eventhub-db:3306/eventhub
+      PORT: "3001"
+      NODE_ENV: development
+      CORS_ORIGIN: http://localhost:3005
+    volumes:
+      - ${EVENTHUB_DIR:-../eventhub}/backend:/app
+      - eventhub_backend_modules:/app/node_modules
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    command: >
+      sh -c "
+      if [ ! -f node_modules/.bin/prisma ]; then npm install; fi &&
+      npx prisma db push &&
+      (npm run seed || true) &&
+      npm run dev
+      "
+
+  eventhub-frontend:
+    image: node:20
+    container_name: eventhub-frontend
+    working_dir: /app
+    depends_on:
+      eventhub-backend:
+        condition: service_healthy
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api
+      PORT: "3005"
+    volumes:
+      - ${EVENTHUB_DIR:-../eventhub}/frontend:/app
+      - eventhub_frontend_modules:/app/node_modules
+    ports:
+      - "3005:3005"
+    command: >
+      sh -c "
+      if [ ! -f node_modules/.bin/next ]; then npm install; fi &&
+      npx next dev -p 3005 -H 0.0.0.0
+      "
+
+  nfr-k6:
+    image: grafana/k6:latest
+    profiles: ["nfr"]
+    depends_on:
+      eventhub-backend:
+        condition: service_healthy
+    volumes:
+      - ./artifacts:/artifacts
+    command: ["version"]
+
+  nfr-zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    profiles: ["nfr"]
+    depends_on:
+      eventhub-backend:
+        condition: service_healthy
+    volumes:
+      - ./artifacts:/zap/wrk
+    command: ["zap-baseline.py", "-t", "http://eventhub-backend:3001/api/health", "-J", "zap_report.json"]
+
+volumes:
+  eventhub_mysql_data:
+  eventhub_backend_modules:
+  eventhub_frontend_modules:

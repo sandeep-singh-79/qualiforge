@@ -1,0 +1,35 @@
+name: Nightly Regression & Eval Gate
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python, Web & Playwright Chromium
+        run: |
+          pip install -e ".[dev]"
+          npm --prefix apps/web ci
+          python -m playwright install chromium --with-deps
+      - name: Full Regression Suite (Strict Playwright)
+        env:
+          QA_REQUIRE_PLAYWRIGHT: "1"
+        run: pytest -v tests/
+      - name: Golden-Set, Mutation & Router Evals
+        run: |
+          python -m packages.cli.main eval
+          python -m evals.run_router_eval
+      - name: Release Readiness Gate & Web Typecheck
+        run: |
+          python -m packages.cli.main release-check --version v1.0
+          npm --prefix apps/web run typecheck
