@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "qa-pipe": {
+      "command": ".venv/bin/python",
+      "args": ["-m", "packages.cli.mcp_server"]
+    }
+  }
+}

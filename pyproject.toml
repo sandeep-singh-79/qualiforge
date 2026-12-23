@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-qa-pipeline"
+version = "0.1.0"
+description = "Deep, verifiable, swarm-ready Agentic QA Pipeline"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlmodel>=0.0.22",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.27.0",
+    "langgraph>=0.2.0",
+    "langgraph-checkpoint-sqlite>=2.0.0",
+    "aiosqlite>=0.20",
+    "cryptography>=43.0.0",
+    "polyfactory>=2.18.0",
+    "pyyaml>=5.1",
+    "playwright>=1.50",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.scripts]
+qa-pipe = "packages.cli.main:cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["packages*", "apps*", "evals*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "evals"]
+asyncio_mode = "auto"

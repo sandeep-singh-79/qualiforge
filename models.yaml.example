@@ -1,0 +1,25 @@
+# Example LLM & Aggregator Routing Config (v1)
+# Secrets (API keys) belong in .env or OS Keychain, never here.
+
+profiles:
+  balanced:
+    ambiguity_auditor:
+      primary_model: "anthropic/claude-3-5-sonnet-latest"
+      fallback_models: ["openrouter/google/gemini-2.5-pro", "ollama/qwen2.5:14b"]
+      max_tokens_per_call: 4096
+    impact_analyzer:
+      primary_model: "gemini/gemini-2.5-flash"
+      fallback_models: ["openai/gpt-4o-mini", "ollama/qwen2.5:7b"]
+      max_tokens_per_call: 2048
+    test_generator:
+      primary_model: "anthropic/claude-3-5-sonnet-latest"
+      fallback_models: ["openai/gpt-4o", "ollama/qwen2.5-coder:14b"]
+      max_tokens_per_call: 8192
+    triage_drafter:
+      primary_model: "anthropic/claude-3-5-sonnet-latest"
+      fallback_models: ["gemini/gemini-2.5-pro"]
+      max_tokens_per_call: 4096
+
+budgets:
+  max_cost_usd_per_run: 2.00
+  max_heal_attempts: 3
