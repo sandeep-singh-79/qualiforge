@@ -154,6 +154,17 @@ async def _execute_browser_audit(
         try:
             for vp_name, vp_size in viewports:
                 context = await browser.new_context(viewport=vp_size)
+                # Blast-radius guardrail: block external third-party SaaS requests from firing live
+                # Register before _fulfill_from_asgi (Playwright evaluates routes in reverse order).
+                async def _block_external_saas(route: Any) -> None:
+                    req_url = route.request.url
+                    if req_url.startswith(base) or req_url.startswith(("data:", "blob:", "about:")):
+                        await route.fallback()
+                    else:
+                        await route.abort()
+
+                await context.route("**/*", _block_external_saas)
+
                 if fallback_app is not None and base == "http://localhost:8100":
                     async def _fulfill_from_asgi(route: Any) -> None:
                         req_path = route.request.url.removeprefix(base) or "/"

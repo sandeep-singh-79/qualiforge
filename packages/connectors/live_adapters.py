@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import httpx
+from sqlalchemy.engine import Engine
 
 from packages.core.contracts import DefectDraft, RiskTestPlan, TestProposal
+from packages.core.outbox import get_connector_external_id, save_connector_external_id
 
 
 def _extract_adf_text(node: object) -> str:
@@ -51,10 +53,26 @@ def _normalize_jira_issue(data: dict, fallback_project: str = "") -> dict:
 
 
 class LiveJiraAdapter:
-    def __init__(self, base_url: str, email: str, api_token: str) -> None:
+    def __init__(self, base_url: str, email: str, api_token: str, engine: Engine | None = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.auth = (email, api_token)
+        self.engine = engine
         self._idempotency_map: dict[str, str] = {}
+
+    def _lookup_idempotency(self, key: str) -> str | None:
+        if key in self._idempotency_map:
+            return self._idempotency_map[key]
+        if self.engine is not None:
+            ext = get_connector_external_id(self.engine, "jira", key)
+            if ext is not None:
+                self._idempotency_map[key] = ext
+                return ext
+        return None
+
+    def _record_idempotency(self, key: str, ext_id: str) -> None:
+        self._idempotency_map[key] = ext_id
+        if self.engine is not None:
+            save_connector_external_id(self.engine, "jira", key, ext_id)
 
     async def get_issue(self, key: str) -> dict:
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
@@ -86,8 +104,9 @@ class LiveJiraAdapter:
         ]
 
     async def post_comment(self, key: str, body: str, idempotency_key: str) -> str:
-        if idempotency_key in self._idempotency_map:
-            return self._idempotency_map[idempotency_key]
+        cached = self._lookup_idempotency(idempotency_key)
+        if cached is not None:
+            return cached
         adf_body = {
             "body": {
                 "type": "doc",
@@ -99,12 +118,13 @@ class LiveJiraAdapter:
             res = await client.post(f"{self.base_url}/rest/api/3/issue/{key}/comment", json=adf_body)
             res.raise_for_status()
             cmt_id = str(res.json().get("id", ""))
-        self._idempotency_map[idempotency_key] = cmt_id
+        self._record_idempotency(idempotency_key, cmt_id)
         return cmt_id
 
     async def create_defect(self, draft: DefectDraft) -> str:
-        if draft.idempotency_key in self._idempotency_map:
-            return self._idempotency_map[draft.idempotency_key]
+        cached = self._lookup_idempotency(draft.idempotency_key)
+        if cached is not None:
+            return cached
         payload = {
             "fields": {
                 "summary": draft.summary,
@@ -125,7 +145,7 @@ class LiveJiraAdapter:
             res = await client.post(f"{self.base_url}/rest/api/3/issue", json=payload)
             res.raise_for_status()
             bug_key = str(res.json().get("key", ""))
-        self._idempotency_map[draft.idempotency_key] = bug_key
+        self._record_idempotency(draft.idempotency_key, bug_key)
         return bug_key
 
 
@@ -173,10 +193,26 @@ class LiveNotionAdapter:
 
 
 class LiveTestRailAdapter:
-    def __init__(self, base_url: str, email: str, api_key: str) -> None:
+    def __init__(self, base_url: str, email: str, api_key: str, engine: Engine | None = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.auth = (email, api_key)
+        self.engine = engine
         self._idempotency_map: dict[str, str] = {}
+
+    def _lookup_idempotency(self, key: str) -> str | None:
+        if key in self._idempotency_map:
+            return self._idempotency_map[key]
+        if self.engine is not None:
+            ext = get_connector_external_id(self.engine, "testrail", key)
+            if ext is not None:
+                self._idempotency_map[key] = ext
+                return ext
+        return None
+
+    def _record_idempotency(self, key: str, ext_id: str) -> None:
+        self._idempotency_map[key] = ext_id
+        if self.engine is not None:
+            save_connector_external_id(self.engine, "testrail", key, ext_id)
 
     async def list_cases(self, project_key: str) -> list[dict]:
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
@@ -185,8 +221,9 @@ class LiveTestRailAdapter:
             return res.json().get("cases", [])
 
     async def upsert_case(self, proposal: TestProposal, idempotency_key: str) -> str:
-        if idempotency_key in self._idempotency_map:
-            return self._idempotency_map[idempotency_key]
+        cached = self._lookup_idempotency(idempotency_key)
+        if cached is not None:
+            return cached
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
             res = await client.post(
                 f"{self.base_url}/index.php?/api/v2/add_case/1",
@@ -194,12 +231,13 @@ class LiveTestRailAdapter:
             )
             res.raise_for_status()
             case_id = str(res.json().get("id", ""))
-        self._idempotency_map[idempotency_key] = case_id
+        self._record_idempotency(idempotency_key, case_id)
         return case_id
 
     async def upsert_test_plan(self, plan: RiskTestPlan, idempotency_key: str) -> str:
-        if idempotency_key in self._idempotency_map:
-            return self._idempotency_map[idempotency_key]
+        cached = self._lookup_idempotency(idempotency_key)
+        if cached is not None:
+            return cached
         async with httpx.AsyncClient(timeout=15.0, auth=self.auth) as client:
             res = await client.post(
                 f"{self.base_url}/index.php?/api/v2/add_plan/1",
@@ -207,7 +245,7 @@ class LiveTestRailAdapter:
             )
             res.raise_for_status()
             ext_id = str(res.json().get("id", ""))
-        self._idempotency_map[idempotency_key] = ext_id
+        self._record_idempotency(idempotency_key, ext_id)
         return ext_id
 
     async def sync_execution_run(self, external_plan_id: str, results: list[dict]) -> str:

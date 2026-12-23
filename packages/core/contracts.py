@@ -180,6 +180,7 @@ class EnvironmentProfile(BaseModel):
     auth_persona: str = "standard_user"
     health_path: str = "/health"
     is_default: bool = False
+    is_prod: bool = False
 
 
 class SecurityFinding(BaseModel):
@@ -326,6 +327,8 @@ class QAWorkerReport(BaseModel):
     cost_usd: float = 0.0
     turns_used: int = 1
     repair_attempts: int = 0
+    fallback_used: bool = False
+    latency_ms: float = 0.0
 
 
 class SubagentAssignmentEvent(BaseModel):
@@ -337,12 +340,16 @@ class SubagentAssignmentEvent(BaseModel):
     status: Literal["started", "completed", "blocked", "failed"]
     turns_used: int = 0
     repair_attempts: int = 0
+    fallback_used: bool = False
+    latency_ms: float = 0.0
 
 
 class SubagentRunTrace(BaseModel):
     run_id: str
     final_verdict: str
     events: list[SubagentAssignmentEvent] = Field(default_factory=list)
+    fallback_count: int = 0
+    total_latency_ms: float = 0.0
     created_at: datetime = Field(default_factory=utc_now)
 
 

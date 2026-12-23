@@ -19,7 +19,8 @@ from packages.agents.planner import build_risk_test_plan
 from packages.agents.skill_loader import load_skill
 from packages.agents.triage import cluster_and_draft_defects
 from packages.connectors.protocols import IssueTrackerProtocol, TestManagementProtocol
-from packages.core.contracts import ExecutionResult, HumanSteeringEvent, RiskTestPlan, SiteExplorationReport, TestProposal
+from packages.core.contracts import DefectDraft, ExecutionResult, HumanSteeringEvent, RiskTestPlan, SiteExplorationReport, TestProposal
+from packages.core.outbox import enqueue_sync, flush_outbox
 from packages.core.safety import validate_target_url
 from packages.runners.explorer import explore_site
 from packages.runners.flake_runner import run_proposals_5x5
@@ -50,6 +51,8 @@ class PipelineState(TypedDict, total=False):
     aut_code_root: str | None
     tokens_used: int
     cost_usd: float
+    fallback_count: int
+    total_latency_ms: float
     manual_cases: list[dict]
     proposals: list[dict]
     execution_results: list[dict]
@@ -169,6 +172,7 @@ def build_pipeline_graph(
     artifact_root: Path | None = None,
     llm_api_key: str | None = None,
     aut_code_root: Path | None = None,
+    engine: Any | None = None,
 ):
     """Compile the LangGraph STLC pipeline with SqliteSaver."""
 
@@ -185,12 +189,16 @@ def build_pipeline_graph(
         _enforce_stage_budget("ambiguity", {"issue": state.get("issue"), "delivered_issues": state.get("delivered_issues", [])})
         tokens = int(state.get("tokens_used", 0))
         cost = float(state.get("cost_usd", 0.0))
+        fallbacks = int(state.get("fallback_count", 0))
+        latency = float(state.get("total_latency_ms", 0.0))
         llm_res: dict | None = None
         if llm_api_key:
             skill = load_skill("invest-ambiguity-auditor")
             llm_res, usage = await router.invoke_json_skill_with_usage("invest_auditor", skill.body, str(state["issue"]), api_key=llm_api_key)
             tokens += int(usage.get("tokens_used", 0))
             cost += float(usage.get("cost_usd", 0.0))
+            fallbacks += 1 if usage.get("fallback_used") else 0
+            latency += float(usage.get("latency_ms", 0.0))
             router.check_budget(cost, tokens)
         report = audit_story_invest(state["issue"], state.get("delivered_issues", []))
         if isinstance(llm_res, dict):
@@ -206,6 +214,8 @@ def build_pipeline_graph(
             "status": status,
             "tokens_used": tokens,
             "cost_usd": round(cost, 6),
+            "fallback_count": fallbacks,
+            "total_latency_ms": round(latency, 2),
         }
 
     def route_after_ambiguity(state: PipelineState) -> str:
@@ -224,12 +234,16 @@ def build_pipeline_graph(
         _enforce_stage_budget("risk_plan", {"issues": issues, "existing_cases": existing})
         tokens = int(state.get("tokens_used", 0))
         cost = float(state.get("cost_usd", 0.0))
+        fallbacks = int(state.get("fallback_count", 0))
+        latency = float(state.get("total_latency_ms", 0.0))
         llm_res: dict | None = None
         if llm_api_key:
             skill = load_skill("risk-based-planner")
             llm_res, usage = await router.invoke_json_skill_with_usage("risk_planner", skill.body, str(state["issue"]), api_key=llm_api_key)
             tokens += int(usage.get("tokens_used", 0))
             cost += float(usage.get("cost_usd", 0.0))
+            fallbacks += 1 if usage.get("fallback_used") else 0
+            latency += float(usage.get("latency_ms", 0.0))
             router.check_budget(cost, tokens)
         plan = build_risk_test_plan(
             issues=issues,
@@ -240,7 +254,13 @@ def build_pipeline_graph(
         if isinstance(llm_res, dict):
             if isinstance(llm_res.get("out_of_scope"), list) and llm_res["out_of_scope"]:
                 plan.out_of_scope = [str(o) for o in llm_res["out_of_scope"]]
-        return {"risk_plan": plan.model_dump(), "tokens_used": tokens, "cost_usd": round(cost, 6)}
+        return {
+            "risk_plan": plan.model_dump(),
+            "tokens_used": tokens,
+            "cost_usd": round(cost, 6),
+            "fallback_count": fallbacks,
+            "total_latency_ms": round(latency, 2),
+        }
 
     async def explore_node(state: PipelineState) -> dict:
         use_fallback = target_app if state["target_url"].rstrip("/") == "http://localhost:8100" else None
@@ -295,17 +315,51 @@ def build_pipeline_graph(
         mode = state.get("mode", "hitl")
         if mode == "autonomous":
             plan = RiskTestPlan.model_validate(state["risk_plan"])
-            auto_synced.append(await tm.upsert_test_plan(plan, f"auto-plan-{plan.plan_id}"))
+            plan_idem = f"auto-plan-{plan.plan_id}"
+            if engine is not None:
+                enqueue_sync(engine, plan_idem, "testrail", "upsert_test_plan", plan.model_dump())
+                res_plan = await flush_outbox(
+                    engine,
+                    lambda row: tm.upsert_test_plan(RiskTestPlan.model_validate_json(row.payload_json), row.idempotency_key),
+                    idempotency_key=plan_idem,
+                )
+                if res_plan and res_plan[0].get("external_id"):
+                    auto_synced.append(str(res_plan[0]["external_id"]))
+            else:
+                auto_synced.append(await tm.upsert_test_plan(plan, plan_idem))
+
             proposals_by_id = {p.ac_id: p for p in proposals}
             for res in results:
                 prop = proposals_by_id.get(res.test_id)
                 if prop is None:
                     continue
                 if res.passed_count == res.total_runs:
-                    auto_synced.append(await tm.upsert_case(prop, f"auto-case-{prop.ac_id}"))
+                    case_idem = f"auto-case-{prop.ac_id}"
+                    if engine is not None:
+                        enqueue_sync(engine, case_idem, "testrail", "upsert_case", prop.model_dump())
+                        res_case = await flush_outbox(
+                            engine,
+                            lambda row: tm.upsert_case(TestProposal.model_validate_json(row.payload_json), row.idempotency_key),
+                            idempotency_key=case_idem,
+                        )
+                        if res_case and res_case[0].get("external_id"):
+                            auto_synced.append(str(res_case[0]["external_id"]))
+                    else:
+                        auto_synced.append(await tm.upsert_case(prop, case_idem))
+
             for d in drafts:
                 d.approval_status = "synced"
-                auto_synced.append(await jira.create_defect(d))
+                if engine is not None:
+                    enqueue_sync(engine, d.idempotency_key, "jira", "create_defect", d.model_dump())
+                    res_def = await flush_outbox(
+                        engine,
+                        lambda row: jira.create_defect(DefectDraft.model_validate_json(row.payload_json)),
+                        idempotency_key=d.idempotency_key,
+                    )
+                    if res_def and res_def[0].get("external_id"):
+                        auto_synced.append(str(res_def[0]["external_id"]))
+                else:
+                    auto_synced.append(await jira.create_defect(d))
             final_status = "autonomous_completed"
         else:
             final_status = "awaiting_sync_hitl" if drafts else "completed"

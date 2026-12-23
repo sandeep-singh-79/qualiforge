@@ -85,16 +85,62 @@ Items **21–24 are now implemented** (NFR worker depth, 3-sub-tab `NfrView`, an
 
 1. **28) External sync idempotency hardening** (High Impact, Low–Med Effort, Highest ROI)
 2. **31) Model routing resiliency and cost controls** (High Impact, Low–Med Effort, Very High ROI)
-3. **30) Expanded blast-radius guardrails** (High Impact, Medium Effort, High ROI)
-4. **38) Documentation & README hardening** (Med–High Impact, Low Effort, High ROI)
-5. **39) Dashboard Redesign — Decision-Focused STLC Control Plane** (High Impact, Medium Effort, High ROI)
-6. **29) Concurrency hardening** (Med–High Impact, Med–High Effort, Med–High ROI)
-7. **32) Cold-start + continuous learning polish** (Medium Impact, Medium Effort, Med–High ROI)
-8. **25) Asynchronous swarm migration (`2.3a`)** (High Impact, Very High Effort, Medium ROI)
-9. **27) Eval-gated self-improvement optimizer (`2.3b`)** (High Impact, High Effort, Medium ROI)
-10. **26) Team-scale infra migration** (High Impact, Very High Effort, Medium ROI)
-11. **37) RTK pilot evaluation** *(optional, independent pilot)* (Low–Med Impact, Low Effort, Medium ROI)
-12. **33) LangGraph/LangChain adoption assessment** *(optional, post-swarm)* (Low–Med Impact, Low Effort, Low–Med ROI)
+3. **40) Skill governance & prompt hardening** (High Impact, Low Effort, Very High ROI)
+4. **30) Expanded blast-radius guardrails** (High Impact, Medium Effort, High ROI)
+5. **41) Sprint-aware test execution, sprint readiness & Requirements triage filters** (High Impact, Low–Med Effort, High ROI)
+6. **39) Dashboard Redesign — Decision-Focused STLC Control Plane** (High Impact, Medium Effort, High ROI)
+7. **38) Documentation & README hardening** (Med–High Impact, Low Effort, High ROI)
+8. **29) Concurrency hardening** (Med–High Impact, Med–High Effort, Med–High ROI)
+9. **32) Cold-start + continuous learning polish** (Medium Impact, Medium Effort, Med–High ROI)
+10. **25) Asynchronous swarm migration (`2.3a`)** (High Impact, Very High Effort, Medium ROI)
+11. **27) Eval-gated self-improvement optimizer (`2.3b`)** (High Impact, High Effort, Medium ROI)
+12. **26) Team-scale infra migration** (High Impact, Very High Effort, Medium ROI)
+13. **37) RTK pilot evaluation** *(optional, independent pilot)* (Low–Med Impact, Low Effort, Medium ROI)
+14. **33) LangGraph/LangChain adoption assessment** *(optional, post-swarm)* (Low–Med Impact, Low Effort, Low–Med ROI)
+
+---
+
+## Phase & Sprint Execution Plan
+
+### Phase 3A — Sprint 1: Core Reliability, Governance & Safety Hardening *(Implemented)*
+- **Goal:** Eliminate duplicate external writes, protect LLM execution from provider failures/cost spikes, align all 19 `SKILL.md` guardrails, and harden live-target blast radius.
+- **Included Items (in order):**
+  1. [x] **28) External sync idempotency hardening** — Canonical idempotency keys, semantic dedup, atomic `processing` lease + stale recovery, `ConnectorIdempotency` `(provider, idempotency_key)` persistence, `external_id` persistence, and dead-letter replay (`GET /api/admin/outbox`, `POST /api/admin/outbox/replay`) ([outbox.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/outbox.py), [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py)).
+  2. [x] **31) Model routing resiliency & cost controls** — Provider `fallback_models` failover on `429`/`5xx`/network errors plus `fallback_used` and `latency_ms` telemetry across `LLMRouter`, `PipelineState`, and `SubagentRunTrace` ([llm_router.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/llm_router.py), [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py)).
+  3. [x] **40) Skill governance & prompt hardening** — Added `skills/_shared/GLOBAL_GUARDRAILS.md` and updated `invest-ambiguity-auditor`, `script-healer`, `risk-based-planner`, `triage-rca-clustering`, `nfr-performance-k6`, `context-recovery`, and `impact-analysis`.
+  4. [x] **30) Expanded blast-radius guardrails** — `EnvironmentProfile.is_prod` + `validate_mutation_target(..., is_prod=...)` fail-closed `403` across mutating/NFR/campaign endpoints, plus Playwright third-party SaaS route blocking in [ux_deep_worker.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/nfr/ux_deep_worker.py).
+- **Exit Criteria (DoD):** Verified in [test_phase3a_sprint1.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase3a_sprint1.py) (`111 passed, 1 skipped` full suite, `evals.run_router_eval` `gate_passed: true`, `tsc --noEmit` green).
+
+### Phase 3B — Sprint 2: Sprint-Aware STLC, Dashboard Redesign & Docs
+- **Goal:** Deliver sprint-scoped execution & triage, the decision-focused 4-row Dashboard control plane, and up-to-date operator/developer documentation.
+- **Included Items (in order):**
+  1. **41) Sprint-aware test execution, sprint readiness & Requirements triage filters** — `sprint_id`/`sprint_name`/`sprint_state` + `assignee` (`Unassigned` supported) in Jira adapters, Sprint + Assignee filters in [RequirementsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/RequirementsView.tsx), "Load from Sprint" in [CampaignsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/CampaignsView.tsx), and `GET /api/sprints` + `/api/sprints/{id}/readiness`.
+  2. **39) Dashboard Redesign — Decision-Focused STLC Control Plane** — Implement the 4-row dark-navy control-plane layout ([dashboard-redesign-mockup.jpg](/Users/sandeep/Projects/agentic-qa-pipeline/docs/references/dashboard-redesign-mockup.jpg)) in [DashboardView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/DashboardView.tsx) backed by live `/api/dashboard` SQLite/campaign/traceability metrics.
+  3. **38) Documentation & README hardening** — Update README quickstart, architecture docs, RBAC/NFR/Campaigns/Sprint/Dashboard guides, and known limits/failure modes.
+- **Exit Criteria (DoD):** Sprint filtering/campaigns and Dashboard 4-row UI verified via `tsc --noEmit` + Playwright E2E tests, and docs match all live endpoints and flags.
+
+### Phase 4A — Sprint 3: Concurrency & Continuous Learning Foundations
+- **Goal:** Make shared blackboard writes safe under parallel worker execution and structure bootstrap/rejection signals for self-improvement.
+- **Included Items:**
+  1. **29) Concurrency hardening** — Expand OCC version checks, lease ownership/TTL, contention metrics, and arbiter merge controls ([models.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/models.py), [hardening.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/hardening.py)).
+  2. **32) Cold-start + continuous learning polish** — Improve bootstrap inference for new projects and structure HITL rejection-tag capture into reusable knowledge candidates ([planning_memory.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/planning_memory.py)).
+- **Exit Criteria (DoD):** Concurrent edit conflict tests pass deterministically; bootstrap and rejection-tag pipelines emit structured candidates.
+
+### Phase 4B — Sprint 4: Autonomous Swarm & Self-Improvement (`v2.3a` / `v2.3b`)
+- **Goal:** Upgrade from hub-and-spoke routing to peer-to-peer blackboard swarm execution and eval-gated self-improvement.
+- **Included Items:**
+  1. **25) Asynchronous swarm migration (`2.3a`)** — Typed blackboard event-bus, `can_handoff_to` peer transitions (`Command(goto=...)` in [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py)), and arbiter/dedup gate preventing duplicate defects/syncs.
+  2. **27) Eval-gated self-improvement optimizer (`2.3b`)** — Replay HITL rejections and escaped defects to propose `SKILL.md`/knowledge PR drafts only when Tier-1 mutation + router eval thresholds pass.
+- **Exit Criteria (DoD):** Parallel swarm workers execute peer handoffs without duplicate writes; optimizer PR drafts are blocked if eval scores regress.
+
+### Phase 5 — Sprint 5+: Team-Scale Infrastructure & Optional Evaluations
+- **Goal:** Enable multi-team horizontal scaling and run optional architectural/token-efficiency pilots.
+- **Included Items:**
+  1. **26) Team-scale infra migration** — Postgres + `pgvector`, S3/MinIO artifact backend, dockerized swarm workers, schema-per-worker TDM.
+  2. **37) RTK pilot evaluation** *(optional, independent)* — Controlled pilot on shell-heavy commands with fail-open guardrails and token/latency comparison.
+  3. **33) LangGraph/LangChain adoption assessment** *(optional, post-swarm)* — Decision record (`adopt` / `partial adopt` / `defer`) after Phase 4B stability.
+  4. **42) Modular `_shared` skill policies** *(optional, post-hardening)* — Split [GLOBAL_GUARDRAILS.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/_shared/GLOBAL_GUARDRAILS.md) into selective `evidence_policy.md`, `traceability_policy.md`, and `human_approval_policy.md` prompts with loader-level injection if prompt size/reuse warrants it.
+- **Exit Criteria (DoD):** Single config switch moves from SQLite/local artifacts to team-scale stack; pilot/assessment decision records archived.
 
 21. **NFR Specialists 3-Sub-Tab UI + Security worker depth (Phase 2.1)**
     - Split [NfrView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/NfrView.tsx) into 3 sub-tabs (**Security** | **Performance** | **UX & Accessibility**) with a shared target/run header.
@@ -376,39 +422,95 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
 - **Tasks:** Enable SQLCipher-at-rest profile in [db.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/db.py) and Presidio DLP analyzer profile in [safety.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/safety.py) (building on `redact_dlp` & `enforce_artifact_retention`), plus a **Security & Ops Hardening** card in [ConfigsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/ConfigsView.tsx).
 - **DoD:** At-rest encryption + Presidio DLP + retention controls are configurable/visible in UI and verifiably tested.
 
-#### 25) Asynchronous swarm migration
-- **Tasks:** Event bus topics, arbiter semantics, conflict-resolution rules.
-- **DoD:** Parallel worker orchestration runs without duplicate writes/defect creation.
+#### 25) Asynchronous swarm migration (`2.3a`) *(Phase 4B — Sprint 4)*
+- **Scope:** Upgrade the Phase 1 hub-and-spoke `skill_graph.py` router into a decentralized asynchronous swarm where specialized agents publish typed findings to a shared blackboard event bus and hand off directly to peers (`can_handoff_to`) under an arbiter/dedup gate.
+- **Task Breakdown:**
+  - Add typed blackboard event-bus topics (`ambiguity.audited`, `plan.ready`, `execution.failed`, `heal.proposed`, `defect.drafted`) and `Command(goto=...)` peer handoff routing in [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py) using `can_handoff_to` metadata.
+  - Implement an arbiter/dedup gate preventing concurrent workers from creating duplicate `DefectDraft`, `TestCase`, or `SyncOutbox` entries for the same failure cluster.
+  - Enforce `MAX_NESTING_DEPTH`, `max_turns`, and shared budget accounting across peer handoffs, surfacing swarm handoff edges in `/api/router/latest-trace`.
+- **Acceptance Criteria:**
+  - Peer handoff (`failure-analysis` → `script-healer` / `triage-rca-clustering`) executes end-to-end without returning to a central planner.
+  - Concurrent workers analyzing the same failure produce exactly one deduplicated defect/heal proposal.
+- **DoD:** Parallel swarm orchestration runs with peer handoffs and arbiter dedup; all router/swarm unit & trace tests pass.
 
-#### 26) Team-scale infra migration
-- **Tasks:** Postgres/pgvector migration, S3/MinIO artifact backend, worker containers.
-- **DoD:** Single config switch moves from SQLite/local artifacts to team-scale stack.
+#### 26) Team-scale infra migration *(Phase 5 — Sprint 5+)*
+- **Scope:** Enable horizontal multi-team deployment by migrating from single-node SQLite + local `artifacts/` to Postgres (+ `pgvector` for semantic memory search), S3/MinIO object storage, dockerized worker containers, and schema-per-worker TDM isolation.
+- **Task Breakdown:**
+  - Add Postgres + `pgvector` engine adapter in [db.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/db.py) and [memory_search.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/memory_search.py), selectable via `QA_DATABASE_URL`.
+  - Add S3/MinIO artifact store backend (`QA_ARTIFACT_STORE=local|s3`) alongside local filesystem in [retention.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/retention.py) and NFR/execution workers.
+  - Add `docker-compose.team.yml` for Postgres, MinIO, API control plane, and isolated worker containers + schema-per-worker TDM provisioning in [tdm.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/tdm.py).
+- **Acceptance Criteria:**
+  - Switching `QA_DATABASE_URL` and `QA_ARTIFACT_STORE` runs the full pipeline against Postgres + MinIO without code changes.
+  - Two concurrent workers receive isolated TDM schemas without data collision.
+- **DoD:** Single config switch moves from SQLite/local artifacts to team-scale Postgres/MinIO stack; integration smoke tests pass.
 
-#### 27) Eval-gated self-improvement optimizer
-- **Tasks:** Replay HITL rejects/escapes, propose SKILL/knowledge updates, auto-open PR drafts.
-- **DoD:** Optimizer proposals are gated by eval thresholds before PR creation.
+#### 27) Eval-gated self-improvement optimizer (`2.3b`) *(Phase 4B — Sprint 4)*
+- **Scope:** Close the continuous learning loop by replaying HITL rejections and escaped production bugs to propose `SKILL.md` / knowledge updates as PR drafts—strictly gated by Tier-1 mutation and router eval thresholds before opening any PR.
+- **Task Breakdown:**
+  - Build replay dataset builder in [closed_loop.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/closed_loop.py) ingesting rejected heal diffs, overridden campaign verdicts, and escaped postmortem records.
+  - Generate candidate `SKILL.md` / knowledge diff patches and run `evals/run_mutation_eval.py` + `evals/run_router_eval.py` in an isolated sandbox before allowing PR draft creation.
+  - Expose `POST /api/optimizer/propose` (`manage_admin`) and surface candidate diffs + eval deltas for human approval.
+- **Acceptance Criteria:**
+  - Candidate `SKILL.md` patches that degrade mutation/router eval scores are blocked automatically.
+  - Passing candidates emit a reviewable PR diff + before/after eval score report.
+- **DoD:** Optimizer proposals are strictly gated by eval thresholds before PR draft creation, with deterministic pass/block tests.
 
 ### P3 cards
 
-#### 28) External sync idempotency + approval queue hardening
-- **Tasks:** Canonical idempotency keys, semantic dedup, replay-safe outbox.
-- **DoD:** Duplicate sync attempts do not create duplicate external entities.
+#### 28) External sync idempotency + approval queue hardening *(Phase 3A — Sprint 1 — Implemented)*
+- **Scope:** Guarantee replay-safe, duplicate-free writes across Jira, Confluence, Notion, TestRail, Xray, and ReportPortal even under retries, partial failures, or concurrent approval clicks.
+- **Task Breakdown:**
+  - Enforce canonical deterministic `idempotency_key` generation (`<target>:<entity>:<op>:<content_hash>`) and semantic duplicate detection (e.g., matching Jira `cluster_signature` / TestRail `ac_id`) in [outbox.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/outbox.py).
+  - Persist `_idempotency_map` / external ID mappings in SQLite (instead of in-memory dicts on `LiveJiraAdapter` / `LiveTestRailAdapter` in [live_adapters.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/connectors/live_adapters.py)) so restarts remain replay-safe.
+  - Add approval-queue state locking + dead-letter replay endpoint `POST /api/admin/outbox/replay` (`manage_admin`) in [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py).
+- **Acceptance Criteria:**
+  - Replaying `create_defect`, `post_comment`, `upsert_case`, or `campaign_tm_sync` after process restart returns the existing external ID without creating a second Jira/TestRail/Xray entity.
+  - Failed outbox rows transition cleanly to `dead_letter` after `max_attempts` and can be replayed safely.
+- **DoD:** Duplicate or restarted sync attempts never create duplicate external entities; SQLite outbox + adapter replay tests pass.
 
-#### 29) Concurrency hardening for multi-user writes
-- **Tasks:** Extend OCC + leases + contention metrics.
-- **DoD:** Concurrent edit conflict paths are deterministic and user-visible.
+#### 29) Concurrency hardening for multi-user writes *(Phase 4A — Sprint 3)*
+- **Scope:** Protect shared SQLite/Postgres blackboard records (`Requirement`, `TestPlan`, `CampaignDefinition`, `CampaignRun`, `Defect`) from lost updates when multiple users or agents write concurrently.
+- **Task Breakdown:**
+  - Enforce optimistic concurrency control (`version` check on update, returning `409 Conflict` on stale writes) across requirement status, campaign edit, and defect/heal decision endpoints in [models.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/models.py) and [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py).
+  - Enforce `lease_owner` + `lease_expires_at` acquisition/renewal/expiry in [hardening.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/hardening.py) for long-running pipeline/campaign jobs.
+  - Track contention/conflict counts in `/api/dashboard` / metrics.
+- **Acceptance Criteria:**
+  - Concurrent updates with an outdated `version` fail deterministically with HTTP `409` and a clear conflict message.
+  - Expired worker leases are automatically reclaimable without manual DB intervention.
+- **DoD:** Concurrent edit conflict and lease-expiry paths are deterministic, user-visible, and covered by multi-client tests.
 
-#### 30) Expanded blast-radius guardrails
-- **Tasks:** Strengthen allowlist, role/session isolation, external SaaS stubbing controls.
-- **DoD:** Non-allowlisted mutation attempts are blocked with explicit diagnostics.
+#### 30) Expanded blast-radius guardrails *(Phase 3A — Sprint 1 — Implemented)*
+- **Scope:** Strengthen execution safety against accidental mutations on non-sandbox/production systems, cross-role data leakage, and live third-party SaaS side effects during automated runs.
+- **Task Breakdown:**
+  - Enforce strict `EnvironmentProfile` prod-blocking (`is_prod` / non-allowlisted host rejection on mutating HTTP methods) in [safety.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/safety.py) and [environments.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/environments.py).
+  - Add multi-role session isolation (separate cookie jars/tokens per persona) in [flake_runner.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/runners/flake_runner.py) and [tdm.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/tdm.py).
+  - Wire automatic third-party SaaS stubbing via [har_stubber.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/runners/har_stubber.py) during Playwright/Deep UX runs so external payment/email/webhook calls never fire live.
+- **Acceptance Criteria:**
+  - Non-allowlisted or production-flagged mutation attempts fail closed (`400`/`403`) with explicit diagnostics.
+  - External SaaS URLs intercepted during Playwright runs are deterministically stubbed or blocked.
+- **DoD:** Blast-radius guardrails block non-allowlisted mutations and isolate multi-role/SaaS sessions in automated tests.
 
-#### 31) Model routing resiliency and cost controls
-- **Tasks:** Add fallback policy matrix and budget alarms per skill.
-- **DoD:** Budget threshold breach halts non-critical stages predictably.
+#### 31) Model routing resiliency and cost controls *(Phase 3A — Sprint 1 — Implemented)*
+- **Scope:** Ensure LLM-backed stages degrade gracefully on provider outages/rate limits and enforce per-skill & per-run cost/token SLOs.
+- **Task Breakdown:**
+  - Implement ordered `fallback_models` retry/failover on HTTP `429`/`5xx`/timeout in [llm_router.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/llm_router.py) (`invoke_skill_prompt`).
+  - Record per-skill latency, token count, cost USD, and fallback-used telemetry in `PipelineState` and `SubagentRunTrace` ([graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/graph.py), [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py)).
+  - Enforce circuit-breaker budget alarms (`max_cost_usd_per_run`, `max_tokens_per_run`) that halt non-critical stages cleanly with an explicit `budget_halted` status.
+- **Acceptance Criteria:**
+  - When primary model returns `429`/`503`, `LLMRouter` automatically fails over to `fallback_models` and records the fallback in telemetry.
+  - Exceeding `max_cost_usd_per_run` or `max_tokens_per_run` halts execution predictably without partial corrupt writes.
+- **DoD:** Fallback failover and budget-breach halting are verified with deterministic mock-HTTP tests.
 
-#### 32) Cold-start + continuous learning polish
-- **Tasks:** Improve bootstrap inference and rejection-tag learning loops.
-- **DoD:** Bootstrap produces usable defaults and weekly learning candidates automatically.
+#### 32) Cold-start + continuous learning polish *(Phase 4A — Sprint 3)*
+- **Scope:** Improve day-1 onboarding on new repositories/targets with minimal config and structure HITL rejection feedback into curated knowledge candidates.
+- **Task Breakdown:**
+  - Enhance bootstrap inference in [explorer.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/runners/explorer.py) / environment setup to auto-detect health endpoints, OpenAPI paths (`/openapi.json`, `/api/docs`), and auth login routes.
+  - Capture structured rejection tags (`false_positive`, `weak_assertion`, `wrong_layer`, `missing_edge_case`) on defect/heal/verdict rejections and store weekly learning candidates in [planning_memory.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/core/planning_memory.py).
+  - Add `GET /api/learning/candidates` to review and promote candidates into `KNOWLEDGE_MAP.md` / skill context.
+- **Acceptance Criteria:**
+  - Pointing QualiForge at a new target auto-infers health + OpenAPI defaults cleanly.
+  - Rejecting a defect or heal records a tagged learning candidate queryable via `/api/learning/candidates`.
+- **DoD:** Bootstrap inference and rejection-tag learning loop are implemented and covered by unit/API tests.
 
 #### 33) (Maybe, much later) LangGraph/LangChain adoption assessment
 - **Scope:** Optional post-swarm evaluation of whether additional LangGraph/LangChain usage improves maintainability/reliability without weakening deterministic QA gates.
@@ -503,6 +605,36 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
   - **Row 4 (banner):** **Next Best Action** banner with dynamic recommendation + **View Details →** CTA.
   - **Sidebar footer:** `Pipeline Online` live status + `Last Updated` timestamp.
 - **DoD:** All sections render in the 4-row grid layout in [DashboardView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/DashboardView.tsx) backed by real `/api/dashboard` SQLite/campaign/traceability data, action-centre/CTA links navigate to target views, and TypeScript + Playwright UI checks pass.
+
+#### 40) Skill governance & prompt hardening *(Phase 3A — Sprint 1 — Implemented)*
+- **Scope:** Align the 19 `SKILL.md` definitions with runtime guardrails and close prompt/contract gaps identified in the skills review (without renaming or restructuring existing skill directories).
+- **Tasks:**
+  - Add `skills/_shared/GLOBAL_GUARDRAILS.md` codifying target allowlist, prod fail-closed rejection, read-only source integrity, and human approval boundaries across all execution skills.
+  - Update [invest-ambiguity-auditor/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/invest-ambiguity-auditor/SKILL.md): remove unapproved business-rule default recommendations; enforce structured `CitationSpan` fields (`story_id`/`ac_id`, exact quote, QA impact, clarification question, severity, no duplicates).
+  - Update [script-healer/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/script-healer/SKILL.md): explicitly forbid editing business app code, require human PR approval, and distinguish a healed test from a healthy AUT.
+  - Update [risk-based-planner/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/risk-based-planner/SKILL.md): map test layers from risk + architecture instead of fixed `P0` → UI + API + A11y.
+  - Update [triage-rca-clustering/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/triage-rca-clustering/SKILL.md): separate 5/5 flakiness detection from 1-failure deterministic product defect creation.
+  - Update [nfr-performance-k6/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/nfr-performance-k6/SKILL.md), [context-recovery/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/context-recovery/SKILL.md) (selective verification on resume), and [impact-analysis/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/impact-analysis/SKILL.md) (align with AST symbol matching).
+- **DoD:** `skills/_shared/GLOBAL_GUARDRAILS.md` and updated `SKILL.md` files pass skill-loader/frontmatter compliance tests and `evals/run_router_eval.py`.
+
+#### 41) Sprint-aware test execution, sprint readiness & Requirements triage filters
+- **Scope:** Add first-class sprint metadata, assignee triage filtering, and sprint-scoped execution across Jira adapters, Requirements, Campaigns (`18A`), and Dashboard readiness.
+- **Tasks:**
+  - Add `sprint_id`, `sprint_name`, `sprint_state` (`active|future|closed`), and `assignee` (`displayName` or `"Unassigned"`) to `JiraIssue` / `Requirement` / `CampaignDefinition`, with `list_sprints()` and `fields=...,assignee` in `MockJiraAdapter` and `LiveJiraAdapter`.
+  - Add **Sprint** (`Active Sprint` / `Backlog` / specific sprint) and **Assignee** (`All` / specific user / `Unassigned`) triage filters + badges in [RequirementsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/RequirementsView.tsx) (kept strictly as UI triage filters—never altering risk scope or release gates).
+  - Add a **"Load from Sprint"** selector in [CampaignsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/CampaignsView.tsx) that auto-populates `story_keys[]` for `sprint_end` campaigns and flags mid-sprint scope additions.
+  - Add `GET /api/sprints` and `GET /api/sprints/{sprint_id}/readiness` showing per-sprint verified/blocked/unexecuted story counts and sprint closure Go/Conditional/No-Go verdict (preserving carry-over story traceability across sprints).
+- **DoD:** Users can filter Requirements by sprint and assignee (`Unassigned` supported), auto-populate and run a `sprint_end` campaign from a sprint, and view sprint-level readiness without breaking existing flat-story workflows.
+
+#### 42) Modular `_shared` skill policy prompts *(Phase 5 — Optional / Later)*
+- **Scope:** Split or supplement [GLOBAL_GUARDRAILS.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/_shared/GLOBAL_GUARDRAILS.md) with three focused, selectively loaded policy files in `skills/_shared/` once skill prompt size or external-harness reuse justifies the extra indirection:
+  - `skills/_shared/evidence_policy.md` — `CitationSpan` / artifact-pointer grounding and no-inferred-verdict rules.
+  - `skills/_shared/traceability_policy.md` — mandatory `jira_key` + `ac_id` RTM linkage for generated tests, heal proposals, and defects.
+  - `skills/_shared/human_approval_policy.md` — explicit `HITL` gate boundaries for `create_defect`, `apply_heal`, `doc_sync`, and `release_waiver`.
+- **Tasks:**
+  - Create the three concise markdown policy files under `skills/_shared/` without duplicating `GLOBAL_GUARDRAILS.md`.
+  - Update [skill_loader.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_loader.py) (or `assemble_subagent_prompt`) to inject only the policies declared/relevant to each skill, avoiding extra tool-call turns.
+- **DoD:** Skill compliance tests and `evals/run_router_eval.py` pass with zero regression in schema adherence or token budgets.
 
 ---
 

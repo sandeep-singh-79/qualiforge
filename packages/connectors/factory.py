@@ -16,10 +16,10 @@ from packages.connectors.mock_adapters import MockConfluenceAdapter, MockJiraAda
 from packages.core.secrets import SecretStore
 
 
-def build_connectors(secrets: SecretStore) -> tuple[object, object, object]:
+def build_connectors(secrets: SecretStore, engine: Any | None = None) -> tuple[object, object, object]:
     jira_creds = secrets.get_integration_creds("jira")
     jira = (
-        LiveJiraAdapter(jira_creds["base_url"], jira_creds["username"], jira_creds["token"])
+        LiveJiraAdapter(jira_creds["base_url"], jira_creds["username"], jira_creds["token"], engine=engine)
         if jira_creds and jira_creds.get("base_url") and jira_creds.get("token")
         else MockJiraAdapter()
     )
@@ -33,7 +33,7 @@ def build_connectors(secrets: SecretStore) -> tuple[object, object, object]:
 
     tr_creds = secrets.get_integration_creds("testrail")
     tm = (
-        LiveTestRailAdapter(tr_creds["base_url"], tr_creds["username"], tr_creds["token"])
+        LiveTestRailAdapter(tr_creds["base_url"], tr_creds["username"], tr_creds["token"], engine=engine)
         if tr_creds and tr_creds.get("base_url") and tr_creds.get("token")
         else MockTestManagementAdapter()
     )

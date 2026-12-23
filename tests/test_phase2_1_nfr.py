@@ -433,7 +433,7 @@ def test_all_skills_openai_compliant_and_least_privilege() -> None:
 
     skills_root = Path(__file__).resolve().parent.parent / "skills"
     name_re = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-    skill_dirs = [d for d in skills_root.iterdir() if d.is_dir()]
+    skill_dirs = [d for d in skills_root.iterdir() if d.is_dir() and not d.name.startswith("_")]
     assert len(skill_dirs) == 19
 
     for d in skill_dirs:

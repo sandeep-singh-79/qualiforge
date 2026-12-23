@@ -53,7 +53,7 @@ from packages.core.environments import (
     upsert_environment,
 )
 from packages.core.models import CampaignDefinition, CampaignRun, Requirement
-from packages.core.outbox import enqueue_sync, flush_outbox
+from packages.core.outbox import build_idempotency_key, enqueue_sync, flush_outbox, replay_dead_letter_outbox
 from packages.core.planning_memory import (
     get_execution_plan,
     list_decisions,
@@ -69,6 +69,7 @@ from packages.core.safety import (
     presidio_analyzer_available,
     redact_dlp,
     set_dlp_profile,
+    validate_mutation_target,
     validate_target_url,
 )
 from packages.core.secrets import SecretStore
@@ -231,7 +232,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     init_db(engine)
     secrets = SecretStore(base)
     router = LLMRouter(breaker_path=base / "circuit_breakers.json")
-    jira, _conf, tm = build_connectors(secrets)
+    jira, _conf, tm = build_connectors(secrets, engine=engine)
     ext_connectors = build_extended_connectors(secrets)
     sandbox_app = _load_sandbox_app()
 
@@ -567,21 +568,24 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             if env.health_path and env.health_path != "/health":
                 env_health_path = env.health_path
             resolved_flags = dict(env.feature_flags)
+            resolved_is_prod = bool(env.is_prod)
         elif req.target_url:
             resolved_env_name = "custom"
             resolved_target_url = req.target_url
             resolved_flags = {}
+            resolved_is_prod = False
         else:
             envs = list_environments(engine)
             default_env = next((e for e in envs if e.is_default), envs[0])
             resolved_env_name = default_env.name
             resolved_target_url = default_env.base_url
             resolved_flags = dict(default_env.feature_flags)
+            resolved_is_prod = bool(default_env.is_prod)
 
         try:
-            validate_target_url(resolved_target_url)
+            validate_mutation_target(resolved_target_url, is_prod=resolved_is_prod)
         except TargetNotAllowedError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
 
         run_id = f"run-{uuid4().hex[:8]}"
         plan_seed = plan_seed_from_plan_md(base / "PLAN.md", phase_hint="risk test plan")
@@ -618,6 +622,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             artifact_root=base / "artifacts",
             llm_api_key=active_llm_key,
             aut_code_root=default_aut_root,
+            engine=engine,
         )
         try:
             out = await graph.ainvoke(
@@ -754,9 +759,11 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                     flushed = await flush_outbox(
                         engine,
                         lambda row: jira.create_defect(DefectDraft.model_validate_json(row.payload_json)),
+                        idempotency_key=idempotency_key,
                     )
-                    if flushed and flushed[0].get("external_id"):
-                        draft["external_bug_key"] = flushed[0]["external_id"]
+                    matched = next((r for r in flushed if r.get("idempotency_key") == idempotency_key), None)
+                    if matched and matched.get("external_id"):
+                        draft["external_bug_key"] = matched["external_id"]
                 else:
                     draft["rejection_reason"] = req.rejection_reason
                 log_decision(
@@ -894,19 +901,22 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             resolved_target_url = env.base_url
             if env.health_path and env.health_path != "/health":
                 env_health_path = env.health_path
+            resolved_is_prod = bool(env.is_prod)
         elif req.target_url:
             resolved_env_name = "custom"
             resolved_target_url = req.target_url
+            resolved_is_prod = False
         else:
             envs = list_environments(engine)
             default_env = next((e for e in envs if e.is_default), envs[0])
             resolved_env_name = default_env.name
             resolved_target_url = default_env.base_url
+            resolved_is_prod = bool(default_env.is_prod)
 
         try:
-            validate_target_url(resolved_target_url)
+            validate_mutation_target(resolved_target_url, is_prod=resolved_is_prod)
         except TargetNotAllowedError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
 
         run_id = f"nfr-{uuid4().hex[:8]}"
         art_dir = base / "artifacts" / run_id
@@ -1054,19 +1064,22 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             resolved_target_url = env.base_url
             if env.health_path and env.health_path != "/health":
                 env_health_path = env.health_path
+            resolved_is_prod = bool(env.is_prod)
         elif req.target_url:
             resolved_env_name = "custom"
             resolved_target_url = req.target_url
+            resolved_is_prod = False
         else:
             envs = list_environments(engine)
             default_env = next((e for e in envs if e.is_default), envs[0])
             resolved_env_name = default_env.name
             resolved_target_url = default_env.base_url
+            resolved_is_prod = bool(default_env.is_prod)
 
         try:
-            validate_target_url(resolved_target_url)
+            validate_mutation_target(resolved_target_url, is_prod=resolved_is_prod)
         except TargetNotAllowedError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
 
         run_id = f"uxdeep-{uuid4().hex[:8]}"
         art_dir = base / "artifacts" / run_id
@@ -1320,6 +1333,37 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid ttl_days: {exc}") from exc
 
+    @api.get("/api/admin/outbox", dependencies=[Depends(require_permission("read"))])
+    def list_outbox_items(status_filter: str | None = None) -> list[dict]:
+        from sqlmodel import Session, select
+        from packages.core.models import SyncOutbox
+
+        with Session(engine) as session:
+            stmt = select(SyncOutbox).order_by(SyncOutbox.created_at.desc())  # type: ignore[arg-type]
+            if status_filter:
+                stmt = stmt.where(SyncOutbox.status == status_filter)
+            rows = session.exec(stmt).all()
+            return [
+                {
+                    "id": r.id,
+                    "idempotency_key": r.idempotency_key,
+                    "semantic_key": r.semantic_key,
+                    "external_id": r.external_id,
+                    "target_system": r.target_system,
+                    "operation": r.operation,
+                    "status": r.status,
+                    "attempts": r.attempts,
+                    "last_error": r.last_error,
+                }
+                for r in rows
+            ]
+
+    @api.post("/api/admin/outbox/replay", dependencies=[Depends(require_permission("manage_admin"))])
+    def replay_outbox_endpoint(req: dict | None = None) -> dict:
+        idem = (req or {}).get("idempotency_key")
+        replayed = replay_dead_letter_outbox(engine, idempotency_key=idem)
+        return {"replayed_to_pending": replayed}
+
     @api.post("/api/nfr/performance/har-to-k6", dependencies=[Depends(require_permission("run_pipeline"))])
     def convert_har_to_k6(req: dict) -> dict:
         target = str(req.get("target_url", "http://localhost:8100"))
@@ -1393,10 +1437,11 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         if env is None:
             raise HTTPException(status_code=404, detail=f"Environment '{camp.env_name}' not found")
         target_url = env.base_url
+        resolved_is_prod = bool(env.is_prod)
         try:
-            validate_target_url(target_url)
+            validate_mutation_target(target_url, is_prod=resolved_is_prod)
         except TargetNotAllowedError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
         body = req or {}
         return await run_campaign(
             engine=engine,
@@ -1461,7 +1506,15 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         tm_provider = str(req.get("tm_provider", "testrail")).strip().lower()
         if tm_provider not in {"testrail", "xray", "reportportal"}:
             raise HTTPException(status_code=400, detail=f"Unsupported tm_provider '{tm_provider}'")
-        idem = str(req.get("idempotency_key") or f"manual:{campaign_id}:{uuid4().hex[:8]}")
+        idem = str(
+            req.get("idempotency_key")
+            or build_idempotency_key(
+                "campaign",
+                "import_results",
+                campaign_id,
+                {"tm_provider": tm_provider, "results": results},
+            )
+        )
         return await ingest_campaign_results(
             engine=engine,
             tm=tm,

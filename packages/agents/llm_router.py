@@ -65,42 +65,73 @@ class LLMRouter:
         user_payload: str,
         api_key: str | None = None,
     ) -> dict:
-        """Invoke configured LLM provider with SKILL.md body; falls back to offline mode if no key."""
-        route = self.get_skill_route(skill_key)
-        model = str(route.get("primary_model", "offline/deterministic"))
-        if not api_key and not model.startswith("ollama/"):
-            return {"mode": "offline", "model": model, "content": None}
-
+        """Invoke configured LLM provider with fallback_models failover; falls back to offline mode if no key."""
+        import time
         import httpx
-        base_url = "https://api.openai.com/v1/chat/completions"
-        if model.startswith("openrouter/"):
-            base_url = "https://openrouter.ai/api/v1/chat/completions"
-            model = model.removeprefix("openrouter/")
-        elif model.startswith("ollama/"):
-            base_url = "http://localhost:11434/v1/chat/completions"
-            model = model.removeprefix("ollama/")
 
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        route = self.get_skill_route(skill_key)
+        primary = str(route.get("primary_model", "offline/deterministic"))
+        fallbacks = [str(m) for m in (route.get("fallback_models") or []) if str(m).strip()]
+        candidates = [primary] + [m for m in fallbacks if m != primary]
+        if not api_key and not any(m.startswith("ollama/") for m in candidates):
+            return {"mode": "offline", "model": primary, "content": None, "fallback_used": False, "latency_ms": 0.0}
 
-        payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": skill_body},
-                {"role": "user", "content": user_payload},
-            ],
-            "max_tokens": int(route.get("max_tokens_per_call", 4096)),
-        }
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(base_url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-        usage = data.get("usage") or {}
-        total_tokens = int(usage.get("total_tokens") or (len(skill_body) + len(user_payload) + len(str(content))) // 4)
-        cost_usd = round((total_tokens / 1000.0) * 0.002, 6)
-        return {"mode": "live", "model": model, "content": content, "tokens_used": total_tokens, "cost_usd": cost_usd}
+        last_exc: Exception | None = None
+        for idx, raw_model in enumerate(candidates):
+            if not api_key and not raw_model.startswith("ollama/"):
+                continue
+            model = raw_model
+            base_url = "https://api.openai.com/v1/chat/completions"
+            if model.startswith("openrouter/"):
+                base_url = "https://openrouter.ai/api/v1/chat/completions"
+                model = model.removeprefix("openrouter/")
+            elif model.startswith("ollama/"):
+                base_url = "http://localhost:11434/v1/chat/completions"
+                model = model.removeprefix("ollama/")
+
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": skill_body},
+                    {"role": "user", "content": user_payload},
+                ],
+                "max_tokens": int(route.get("max_tokens_per_call", 4096)),
+            }
+            t0 = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.post(base_url, headers=headers, json=payload)
+                    if resp.status_code in {429, 500, 502, 503, 504} and idx < len(candidates) - 1:
+                        last_exc = httpx.HTTPStatusError(
+                            f"Transient HTTP {resp.status_code}", request=resp.request, response=resp
+                        )
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                usage = data.get("usage") or {}
+                total_tokens = int(usage.get("total_tokens") or (len(skill_body) + len(user_payload) + len(str(content))) // 4)
+                cost_usd = round((total_tokens / 1000.0) * 0.002, 6)
+                return {
+                    "mode": "live",
+                    "model": raw_model,
+                    "content": content,
+                    "tokens_used": total_tokens,
+                    "cost_usd": cost_usd,
+                    "fallback_used": idx > 0,
+                    "latency_ms": latency_ms,
+                }
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                continue
+        if last_exc is not None and api_key:
+            raise last_exc
+        return {"mode": "offline", "model": primary, "content": None, "fallback_used": False, "latency_ms": 0.0}
 
     async def invoke_json_skill(
         self,
@@ -132,13 +163,18 @@ class LLMRouter:
         skill_body: str,
         user_payload: str,
         api_key: str | None = None,
-    ) -> tuple[dict | None, dict[str, float | int]]:
+    ) -> tuple[dict | None, dict[str, Any]]:
         """Invoke LLMRouter, returning (parsed_json_or_none, usage_dict)."""
         try:
             res = await self.invoke_skill_prompt(skill_key, skill_body, user_payload, api_key=api_key)
         except Exception:
-            return None, {"tokens_used": 0, "cost_usd": 0.0}
-        usage = {"tokens_used": int(res.get("tokens_used", 0)), "cost_usd": float(res.get("cost_usd", 0.0))}
+            return None, {"tokens_used": 0, "cost_usd": 0.0, "fallback_used": False, "latency_ms": 0.0}
+        usage = {
+            "tokens_used": int(res.get("tokens_used", 0)),
+            "cost_usd": float(res.get("cost_usd", 0.0)),
+            "fallback_used": bool(res.get("fallback_used", False)),
+            "latency_ms": float(res.get("latency_ms", 0.0)),
+        }
         raw = res.get("content")
         if not raw:
             return None, usage

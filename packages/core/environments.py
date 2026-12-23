@@ -25,6 +25,7 @@ def _row_to_profile(row: EnvironmentRow) -> EnvironmentProfile:
         auth_persona=row.auth_persona,
         health_path=row.health_path or "/health",
         is_default=row.is_default,
+        is_prod=bool(getattr(row, "is_prod", False)),
     )
 
 
@@ -86,6 +87,7 @@ def upsert_environment(engine: Engine, profile: EnvironmentProfile) -> Environme
                 auth_persona=profile.auth_persona,
                 health_path=profile.health_path or "/health",
                 is_default=profile.is_default,
+                is_prod=profile.is_prod,
             )
             session.add(row)
         else:
@@ -95,6 +97,7 @@ def upsert_environment(engine: Engine, profile: EnvironmentProfile) -> Environme
             row.auth_persona = profile.auth_persona
             row.health_path = profile.health_path or "/health"
             row.is_default = profile.is_default
+            row.is_prod = profile.is_prod
             row.updated_at = _now()
 
         session.commit()

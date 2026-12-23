@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -107,6 +108,7 @@ class EnvironmentRow(SQLModel, table=True):
     auth_persona: str = "standard_user"
     health_path: str = "/health"
     is_default: bool = False
+    is_prod: bool = False
     updated_at: datetime = Field(default_factory=_now)
 
 
@@ -182,13 +184,29 @@ class SyncOutbox(SQLModel, table=True):
 
     id: str = Field(default_factory=_uid, primary_key=True)
     idempotency_key: str = Field(unique=True, index=True)
+    semantic_key: Optional[str] = Field(default=None, index=True)
+    external_id: Optional[str] = None
     target_system: str = Field(index=True)  # jira | confluence | testrail | github
     operation: str
     payload_json: str = "{}"
-    status: str = Field(default="pending", index=True)  # pending | sent | failed | dead_letter
+    status: str = Field(default="pending", index=True)  # pending | processing | sent | failed | dead_letter
+    processing_started_at: Optional[datetime] = None
     attempts: int = 0
     max_attempts: int = 3
     last_error: Optional[str] = None
+    created_at: datetime = Field(default_factory=_now)
+
+
+class ConnectorIdempotency(SQLModel, table=True):
+    __tablename__ = "connector_idempotency"
+    __table_args__ = (
+        UniqueConstraint("provider", "idempotency_key", name="uq_connector_provider_idem_key"),
+    )
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    provider: str = Field(index=True)
+    idempotency_key: str = Field(index=True)
+    external_id: str
     created_at: datetime = Field(default_factory=_now)
 
 

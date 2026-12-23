@@ -19,12 +19,16 @@ can_handoff_to: []
 
 # NFR Performance & Reliability (`k6` / JMeter)
 
+## Safety & Workload Policy
+- Follow `skills/_shared/GLOBAL_GUARDRAILS.md`: validate target URL, reject production targets (`is_prod=True`), and enforce request/concurrency bounds.
+- Use project-defined workload models and explicitly approved SLAs (`p50`, `p90`, `p95`, `p99`, `max_error_rate_pct`, `min_rps`) rather than hardcoded defaults.
+
 ## Test Profiles
 Select the profile matching the release question:
 1. **`smoke`:** 5 VUs, short burst — fast sanity gate (runs inline in UI/CI).
 2. **`load`:** Ramp 25 → 50 VUs — validates latency & throughput SLAs under expected peak traffic.
 3. **`stress`:** Step-ramp 50 → 150 → 200 VUs — finds breaking points and verifies graceful degradation without `5xx` crashes.
-4. **`soak`:** Sustained 30 VUs for configurable **`soak_duration_minutes`** (default `120m`) — detects memory leaks, connection-pool exhaustion, and GC/latency drift.
+4. **`soak`:** Sustained 30 VUs for configurable **`soak_duration_minutes`** (default `120m` if not overridden by project SLA) — detects memory leaks, connection-pool exhaustion, and GC/latency drift.
 
 ## Multi-Metric SLA Gate
 Never gate on `p95` alone. Evaluate all configured thresholds:

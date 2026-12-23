@@ -59,6 +59,15 @@ def validate_target_url(url: str) -> str:
     return url
 
 
+def validate_mutation_target(url: str, *, is_prod: bool = False) -> str:
+    """Block mutating, fuzzing, or load-testing runs against production-flagged or non-allowlisted targets."""
+    if is_prod:
+        raise TargetNotAllowedError(
+            f"Target '{url}' is flagged as production (is_prod=True); mutating/NFR runs are blocked by blast-radius guardrails."
+        )
+    return validate_target_url(url)
+
+
 def wrap_untrusted_data(source: str, text: str) -> str:
     cleaned = ZERO_WIDTH_RE.sub("", text)
     cleaned = HTML_COMMENT_RE.sub("", cleaned)

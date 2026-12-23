@@ -29,10 +29,12 @@ can_handoff_to:
    - **`timing_or_flake`:** Race condition / missing deterministic `waitForResponse` or `expect(...)` auto-wait → eligible for heal.
    - **`env_issue`:** Target unreachable or missing test data → report as environment failure, not test heal.
 
-## Anti-Weakening Guardrails (Mandatory)
+## Anti-Weakening & Review Guardrails (Mandatory)
+- Follow `skills/_shared/GLOBAL_GUARDRAILS.md`: **never** edit business application code; propose changes **only** within permitted `generated/*` or `tests/*` files.
 - **Never** weaken or delete assertions (`assert True`, broadening status checks to `< 500`, removing exact total/value checks).
 - **Never** add arbitrary `sleep()` / `waitForTimeout()` calls.
 - Respect `CircuitBreakerConfig.max_heal_attempts` (default `3`).
-- Validate every healed test diff with `skills/playwright-test-generator/scripts/validate_anti_weakening.py` and re-run **5/5 random-order** before accepting.
+- Validate every healed test diff with `skills/playwright-test-generator/scripts/validate_anti_weakening.py` and re-run **5/5 random-order** before proposing.
+- **Human approval required:** A proposed heal diff requires explicit human approval (`POST /api/pipeline/{run_id}/heals/{test_id}/decide`) before promotion. Distinguish a **healed test** (test maintenance) from a **healthy AUT pass**.
 - If observed failures indicate shared-state races or missing cancellation/cleanup, route to product fix; do not mask with weaker waits.
 - If a test cannot be healed within `max_heal_attempts`, mark it **quarantined** rather than failing silently.

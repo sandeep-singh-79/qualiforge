@@ -373,6 +373,8 @@ def build_skill_router_graph(
             status=end_status,  # type: ignore[arg-type]
             turns_used=report.turns_used,
             repair_attempts=report.repair_attempts,
+            fallback_used=report.fallback_used,
+            latency_ms=report.latency_ms,
         )
         art_map = {a.artifact_id: a for a in report.artifacts}
         return {"reports": [report], "trace_events": [started_event, finished_event], "artifacts_by_id": art_map}
@@ -392,6 +394,8 @@ def build_skill_router_graph(
             run_id=run_id,
             final_verdict=verdict,
             events=list(state.get("trace_events", [])),
+            fallback_count=sum(1 for r in reports if r.fallback_used),
+            total_latency_ms=round(sum(r.latency_ms for r in reports), 2),
         ).model_dump()
         return {"final_verdict": verdict, "run_trace": trace}
 

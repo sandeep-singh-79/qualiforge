@@ -78,6 +78,16 @@ def init_db(engine: Engine) -> None:
             nfr_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(nfr_reports)")).fetchall()}
             if nfr_cols and "source_run_id" not in nfr_cols:
                 conn.execute(text("ALTER TABLE nfr_reports ADD COLUMN source_run_id TEXT;"))
+            outbox_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(sync_outbox)")).fetchall()}
+            if outbox_cols and "semantic_key" not in outbox_cols:
+                conn.execute(text("ALTER TABLE sync_outbox ADD COLUMN semantic_key TEXT;"))
+            if outbox_cols and "external_id" not in outbox_cols:
+                conn.execute(text("ALTER TABLE sync_outbox ADD COLUMN external_id TEXT;"))
+            if outbox_cols and "processing_started_at" not in outbox_cols:
+                conn.execute(text("ALTER TABLE sync_outbox ADD COLUMN processing_started_at DATETIME;"))
+            env_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(environments)")).fetchall()}
+            if env_cols and "is_prod" not in env_cols:
+                conn.execute(text("ALTER TABLE environments ADD COLUMN is_prod BOOLEAN DEFAULT 0;"))
 
 
 def update_with_occ(
