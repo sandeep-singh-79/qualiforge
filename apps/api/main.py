@@ -464,6 +464,57 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             )
         return out
 
+    @api.post("/api/jira/issues", dependencies=[Depends(require_permission("steer"))])
+    async def create_local_story(req: dict) -> dict:
+        from sqlmodel import Session, select
+
+        summary = str(req.get("summary", "")).strip()
+        if not summary:
+            raise HTTPException(status_code=400, detail="summary is required")
+        key = str(req.get("key", "")).strip().upper() or f"LOCAL-{uuid4().hex[:4].upper()}"
+        project = str(req.get("project", "")).strip().upper() or key.split("-")[0]
+        description = str(req.get("description", summary)).strip() or summary
+        acs = [str(a).strip() for a in (req.get("acceptance_criteria") or []) if str(a).strip()]
+        issue = {
+            "key": key,
+            "project": project,
+            "status": "To Do",
+            "summary": summary,
+            "description": description,
+            "acceptance_criteria": acs,
+            "comments": [],
+            "sprint_id": req.get("sprint_id") or "sprint-24",
+            "sprint_name": req.get("sprint_name") or "Sprint 24",
+            "sprint_state": req.get("sprint_state") or "active",
+            "assignee": str(req.get("assignee") or "Unassigned"),
+        }
+        if hasattr(jira, "issues") and isinstance(jira.issues, dict):
+            jira.issues[key] = issue
+        with Session(engine) as session:
+            existing = session.exec(select(Requirement).where(Requirement.jira_key == key)).first()
+            spec_hash = hashlib.sha256(json.dumps(issue, sort_keys=True).encode()).hexdigest()[:16]
+            if existing is None:
+                row = Requirement(
+                    jira_key=key,
+                    title=summary,
+                    adf_raw_json=json.dumps(issue),
+                    spec_hash=spec_hash,
+                    status="planned",
+                    invest_score=0,
+                    sprint_id=issue["sprint_id"],
+                    sprint_name=issue["sprint_name"],
+                    sprint_state=issue["sprint_state"],
+                    assignee=issue["assignee"],
+                )
+                session.add(row)
+            else:
+                existing.title = summary
+                existing.adf_raw_json = json.dumps(issue)
+                existing.spec_hash = spec_hash
+                existing.version += 1
+            session.commit()
+        return issue
+
     @api.post("/api/requirements/{jira_key}/rerun-ambiguity", dependencies=[Depends(require_permission("steer"))])
     async def rerun_requirement_ambiguity(jira_key: str) -> dict:
         from sqlmodel import Session, select
