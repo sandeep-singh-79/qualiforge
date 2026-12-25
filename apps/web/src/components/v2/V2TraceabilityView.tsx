@@ -1,12 +1,15 @@
 "use client";
 import React, { useState } from "react";
+import { CodeGraphInspectorPanel } from "../CodeGraphInspectorPanel";
 import { TraceabilityData } from "../types";
 
 export function V2TraceabilityView({
+  apiBase,
   traceability,
   errorMsg,
   onRetry,
 }: {
+  apiBase: string;
   traceability: TraceabilityData;
   errorMsg?: string;
   onRetry: () => void;
@@ -88,6 +91,8 @@ export function V2TraceabilityView({
           </table>
         )}
       </div>
+
+      <CodeGraphInspectorPanel apiBase={apiBase} variant="v2" />
     </>
   );
 }

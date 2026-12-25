@@ -951,7 +951,7 @@ export default function HomePage() {
         {activeTab === "nfr" && <NfrView apiBase={API_BASE} environments={environments} report={nfrReport} setReport={setNfrReport} deepReport={uxDeepReport} setDeepReport={setUxDeepReport} />}
         {activeTab === "campaigns" && <CampaignsView apiBase={API_BASE} campaigns={campaigns} issues={issues} environments={environments} loading={tabLoading} errorMsg={tabError} onRefresh={() => void loadActiveTab()} />}
         {activeTab === "swarm" && <SwarmLabView apiBase={API_BASE} latestTrace={latestTrace} onTraceUpdated={setLatestTrace} />}
-        {activeTab === "traceability" && <TraceabilityView traceability={traceability} errorMsg={tabError} onRetry={() => void loadActiveTab()} />}
+        {activeTab === "traceability" && <TraceabilityView apiBase={API_BASE} traceability={traceability} errorMsg={tabError} onRetry={() => void loadActiveTab()} />}
         {activeTab === "release" && <ReleaseView apiBase={API_BASE} releaseVersion={releaseVersion} setReleaseVersion={setReleaseVersion} releaseReport={releaseReport} setReleaseReport={setReleaseReport} campaigns={campaigns} />}
         {activeTab === "configs" && <ConfigsView apiBase={API_BASE} providers={providers} setProviders={setProviders} integrations={integrations} setIntegrations={setIntegrations} breakers={breakers} setBreakers={setBreakers} environments={environments} setEnvironments={setEnvironments} onOpenOptimizer={() => setActiveTab("optimizer")} />}
         {activeTab === "optimizer" && <OptimizerView apiBase={API_BASE} />}

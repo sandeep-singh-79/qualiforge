@@ -1,6 +1,7 @@
 "use client";
 import React, { useState } from "react";
 import { apiRequest } from "../apiClient";
+import { CodeGraphInspectorPanel } from "../CodeGraphInspectorPanel";
 import { CircuitBreakers, EnvironmentProfile, IntegrationInfo, ProviderInfo } from "../types";
 
 export function V2ConfigsView({
@@ -135,6 +136,8 @@ export function V2ConfigsView({
           </ul>
         </div>
       </div>
+
+      <CodeGraphInspectorPanel apiBase={apiBase} variant="v2" title="Code DAG Navigator (Graphify-first)" />
     </>
   );
 }

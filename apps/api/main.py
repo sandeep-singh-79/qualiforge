@@ -40,6 +40,7 @@ from packages.agents.skill_loader import load_skill_registry
 from packages.agents.story_splitter import propose_story_split
 from packages.connectors import load_openapi_from_url, parse_openapi_spec
 from packages.connectors.factory import build_connectors, build_extended_connectors
+from packages.core.code_graph import CodeGraphQueryError, CodeGraphRefreshError, query_code_graph
 from packages.core.contracts import (
     CircuitBreakerConfig,
     DefectDraft,
@@ -176,6 +177,13 @@ class UxDeepRunRequest(BaseModel):
     target_url: str | None = None
     flows: list[str] | None = None
     run_axe: bool = True
+
+
+class CodeGraphQueryRequest(BaseModel):
+    symbols: list[str] = Field(default_factory=list)
+    max_depth: int = Field(default=2, ge=1, le=6)
+    refresh: bool = False
+    prefer_live_mcp: bool = True
 
 
 MAX_UX_DEEP_FLOWS = 20
@@ -1008,6 +1016,32 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         graph_data = get_traceability_graph(engine)
         graph_data["synced_bugs"] = getattr(jira, "defects", {})
         return graph_data
+
+    @api.post("/api/code-graph/query")
+    def query_code_graph_endpoint(req: CodeGraphQueryRequest) -> dict:
+        symbols = [s.strip() for s in req.symbols if s.strip()]
+        if not symbols:
+            raise HTTPException(status_code=400, detail="At least one symbol is required.")
+        if len(symbols) > 64:
+            raise HTTPException(status_code=413, detail="Too many symbols. Max allowed is 64.")
+        too_long = next((s for s in symbols if len(s) > 160), None)
+        if too_long:
+            raise HTTPException(status_code=413, detail="Symbol length exceeds 160 characters.")
+        try:
+            return query_code_graph(
+                engine,
+                base,
+                symbols=symbols,
+                max_depth=req.max_depth,
+                refresh=req.refresh,
+                prefer_live_mcp=req.prefer_live_mcp,
+            )
+        except CodeGraphRefreshError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except CodeGraphQueryError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @api.get("/api/release/check")
     def release_check(version: str = "v1.0") -> dict:

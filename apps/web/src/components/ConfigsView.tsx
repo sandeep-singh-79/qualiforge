@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { ApiError, apiRequest } from "./apiClient";
+import { CodeGraphInspectorPanel } from "./CodeGraphInspectorPanel";
 import { CircuitBreakers, EnvironmentProfile, HardeningStatus, IntegrationInfo, ProviderInfo, cardStyle, inputStyle } from "./types";
 
 export function ConfigsView({
@@ -561,6 +562,8 @@ export function ConfigsView({
           </div>
         )}
       </section>
+
+      <CodeGraphInspectorPanel apiBase={apiBase} variant="classic" title="6. Code DAG Navigator (Graphify-first)" />
     </>
   );
 }

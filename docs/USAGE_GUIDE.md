@@ -12,6 +12,21 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    ```
 2. Open `http://localhost:3000/` in your browser. Use the left sidebar to switch between the 9 workspaces:
    **Dashboard** (`DB`), **Requirements** (`RQ`), **Test Data** (`TD`), **Verification Wizard** (`QA`), **NFR Specialists** (`NF`), **Campaigns** (`CP`), **Traceability** (`TR`), **Release Readiness** (`RL`), and **Settings & Configs** (`CF`).
+3. Optional (recommended for backlog #62 Code DAG Navigator): start local Graphify MCP for live graph refresh:
+   ```bash
+   # Build/update graph artifact for this repo
+   .venv/bin/graphify extract . --code-only
+
+   # Export refresh env vars used by /api/code-graph/query
+   source tools/graphify-mcp-env.sh
+
+   # Start local Docker MCP endpoint
+   export GRAPHIFY_API_KEY="$(openssl rand -hex 32)"
+   tools/start-graphify-mcp-docker.sh
+   ```
+   Notes:
+   - `tools/graphify-mcp-env.sh` exports both `GRAPHIFY_MCP_REFRESH_CMD` and compatibility alias `GRAPHIFY_MCP_REFERESH_CMD`.
+   - Keep MCP bound to `127.0.0.1` for local use unless you intentionally harden and expose it.
 
 ---
 
@@ -91,6 +106,10 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
 ## Step 7 — Inspect End-to-End Links (`Traceability`)
 1. Click **Traceability** (`TR`) in the left sidebar.
 2. Filter by Jira ticket or inspect the `Requirement → TestPlan → Spec/Code → TestCase → TestRun → Defect` graph, artifact bundle paths, and synced external bug keys.
+3. Use **Code & Function DAG Navigator** to query symbol-impact neighborhoods:
+   - Enter one or more symbols/file stems (comma-separated).
+   - Choose depth and whether to force refresh from Graphify MCP.
+   - Review impacted nodes/edges and source (`graphify_mcp`, `graphify_file`, `cache`, `fallback`).
 
 ---
 
@@ -108,3 +127,37 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    - **C. Quality Metrics, G. Regression Campaigns, D. Agentic Pipeline Progress, E. Coverage, F. Recent Activity & Next Best Action:** Track live numerators/denominators and click **View Details →** to jump directly to the next highest-priority action.
    - **Active Sprint Strip:** View the active sprint's separate readiness counts (`Verified`, `Blocked`, `Uncovered`, `Unexecuted`) and click **Inspect Stories →** or **View Sprint Runs →**.
    - **Subagent Assignment Trace (collapsible):** Expand at the bottom to inspect skill routing, `fallback_count`, and `total_latency_ms` (click **Refresh Trace** to pull the latest router run).
+
+---
+
+## Graphify MCP Operations (Optional, #62)
+
+### Verify MCP health
+```bash
+docker ps --filter name=graphify-mcp
+docker logs --tail 20 graphify-mcp
+```
+
+### Verify MCP initialize handshake
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer $GRAPHIFY_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"qa-pipe","version":"1.0"}}}' \
+  http://127.0.0.1:8080/mcp
+```
+Expected status: `200`.
+
+### Troubleshooting
+- If query source falls back unexpectedly, ensure `graphify-out/graph.json` exists and is fresh:
+  ```bash
+  .venv/bin/graphify update .
+  ```
+- If Docker MCP is unreachable, restart:
+  ```bash
+  tools/start-graphify-mcp-docker.sh
+  ```
+- If Graphify refresh command fails, inspect:
+  ```bash
+  tail -n 100 /tmp/graphify-refresh.log
+  ```

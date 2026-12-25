@@ -304,6 +304,32 @@ export type TraceabilityData = {
   synced_bugs?: Record<string, { summary: string; classification: string }>;
 };
 
+export type CodeGraphNode = {
+  symbol: string;
+  depth: number;
+  is_seed: boolean;
+};
+
+export type CodeGraphEdge = {
+  source: string;
+  target: string;
+  relation: string;
+};
+
+export type CodeGraphQueryData = {
+  source: "graphify_mcp" | "graphify_file" | "cache" | "fallback";
+  seeds: string[];
+  max_depth: number;
+  nodes: CodeGraphNode[];
+  edges: CodeGraphEdge[];
+  cache: {
+    total_edges: number;
+    traversed_edges: number;
+    refreshed: boolean;
+    refresh_warning?: string | null;
+  };
+};
+
 export type CampaignRunItem = {
   id: string;
   campaign_id: string;

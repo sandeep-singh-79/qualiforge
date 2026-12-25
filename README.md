@@ -31,6 +31,31 @@ QA_REQUIRE_PLAYWRIGHT=1 .venv/bin/pytest -q tests/
 apps/web/node_modules/.bin/tsc -p apps/web/tsconfig.json --noEmit
 ```
 
+### 4. Optional: Graphify MCP (for Code DAG Navigator #62)
+Use this if you want live Graphify-backed refresh for `/api/code-graph/query` and the DAG inspector in Traceability/Configs.
+
+```bash
+# Generate repo graph artifact
+.venv/bin/graphify extract . --code-only
+
+# Export refresh command env vars (both spellings are set)
+source tools/graphify-mcp-env.sh
+
+# Start local Docker MCP server
+export GRAPHIFY_API_KEY="$(openssl rand -hex 32)"
+tools/start-graphify-mcp-docker.sh
+```
+
+Quick verify:
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer $GRAPHIFY_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"qa-pipe","version":"1.0"}}}' \
+  http://127.0.0.1:8080/mcp
+```
+Expected status: `200`.
+
 ---
 
 ## Architecture Overview

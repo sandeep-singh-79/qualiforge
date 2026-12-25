@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import aiosqlite
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any, Literal, TypedDict
@@ -19,11 +20,16 @@ from packages.agents.planner import build_risk_test_plan
 from packages.agents.skill_loader import load_skill
 from packages.agents.triage import cluster_and_draft_defects
 from packages.connectors.protocols import IssueTrackerProtocol, TestManagementProtocol
+from packages.core.code_graph import query_code_graph
 from packages.core.contracts import DefectDraft, ExecutionResult, HumanSteeringEvent, RiskTestPlan, SiteExplorationReport, TestProposal
+from packages.core.db import get_engine, init_db
 from packages.core.outbox import enqueue_sync, flush_outbox
 from packages.core.safety import validate_target_url
 from packages.runners.explorer import explore_site
 from packages.runners.flake_runner import run_proposals_5x5
+
+logger = logging.getLogger(__name__)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 STAGE_INPUT_BUDGET_BYTES: dict[str, int] = {
     "ambiguity": 80_000,
@@ -140,10 +146,45 @@ def extract_diff_symbols(changed_files: list[str], repo_root: Path | None = None
     return symbols
 
 
+def expand_impacted_symbols(
+    changed_files: list[str],
+    *,
+    repo_root: Path | None = None,
+    max_depth: int = 2,
+    refresh: bool = True,
+) -> set[str]:
+    """Expand changed-file symbols through the persisted code graph cache when available."""
+    seeds = extract_diff_symbols(changed_files, repo_root=repo_root)
+    if not seeds:
+        return set()
+    root = repo_root or REPO_ROOT
+    try:
+        engine = get_engine(f"sqlite:///{root / 'pipeline.db'}")
+        init_db(engine)
+        query = query_code_graph(
+            engine,
+            root,
+            symbols=sorted(seeds),
+            max_depth=max_depth,
+            refresh=refresh,
+            prefer_live_mcp=True,
+        )
+        expanded = {
+            str(node.get("symbol", "")).lower()
+            for node in query.get("nodes", [])
+            if isinstance(node, dict) and str(node.get("symbol", "")).strip()
+        }
+        return expanded or seeds
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Code graph expansion unavailable; using local symbol extraction: %s", exc)
+        return seeds
+
+
 def is_proposal_impacted(
     proposal: TestProposal | dict[str, Any],
     changed_files: list[str],
     repo_root: Path | None = None,
+    precomputed_symbols: set[str] | None = None,
 ) -> bool:
     """Return True if proposal is P0 smoke or matches changed file stems/AST symbols."""
     priority = proposal.priority if isinstance(proposal, TestProposal) else proposal.get("priority", "")
@@ -151,7 +192,7 @@ def is_proposal_impacted(
         return True
     if not changed_files:
         return True
-    symbols = extract_diff_symbols(changed_files, repo_root=repo_root)
+    symbols = precomputed_symbols if precomputed_symbols is not None else expand_impacted_symbols(changed_files, repo_root=repo_root)
     if not symbols:
         return True
     haystack = " ".join(
@@ -287,7 +328,18 @@ def build_pipeline_graph(
         proposals = [TestProposal.model_validate(p) for p in state["proposals"]]
         changed = [f.strip() for f in (state.get("changed_files") or []) if f.strip()]
         if changed:
-            proposals = [p for p in proposals if is_proposal_impacted(p, changed)]
+            root = Path(state["aut_code_root"]) if state.get("aut_code_root") else REPO_ROOT
+            impacted_symbols = expand_impacted_symbols(changed, repo_root=root)
+            proposals = [
+                p
+                for p in proposals
+                if is_proposal_impacted(
+                    p,
+                    changed,
+                    repo_root=root,
+                    precomputed_symbols=impacted_symbols,
+                )
+            ]
         use_app = target_app if state["target_url"].rstrip("/") == "http://localhost:8100" else None
         results = run_proposals_5x5(
             run_id=state["run_id"],

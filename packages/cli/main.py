@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from packages.agents.graph import build_pipeline_graph, is_proposal_impacted
+from packages.agents.graph import build_pipeline_graph, expand_impacted_symbols, is_proposal_impacted
 from packages.connectors import MockJiraAdapter, MockTestManagementAdapter
 from packages.core.contracts import DefectDraft, ExecutionResult
 from packages.runners.reporters import write_junit_xml, write_sarif_report
@@ -120,10 +120,17 @@ def cli(argv: list[str] | None = None) -> None:
             if args.pr:
                 proposals = out.get("proposals", [])
                 tier1_p0 = [p["ac_id"] for p in proposals if p.get("priority") == "P0"]
+                impacted_symbols = expand_impacted_symbols(changed, repo_root=ROOT_DIR)
                 tier2_impacted = [
                     p["ac_id"]
                     for p in proposals
-                    if p.get("priority") != "P0" and is_proposal_impacted(p, changed, repo_root=ROOT_DIR)
+                    if p.get("priority") != "P0"
+                    and is_proposal_impacted(
+                        p,
+                        changed,
+                        repo_root=ROOT_DIR,
+                        precomputed_symbols=impacted_symbols,
+                    )
                 ]
                 pr_summary = {
                     "run_id": run_id,

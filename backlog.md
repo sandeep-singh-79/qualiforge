@@ -9,6 +9,11 @@ Prioritization uses:
 - **Effort**: relative implementation effort
 - **ROI**: expected value per unit effort
 
+## Cross-dashboard policy for upcoming work
+
+- All upcoming tickets/sprints (pending and newly added) must account for both dashboard routes: Classic `/` and IA `/v2`.
+- A ticket should not be considered done until behavior and validation are confirmed for both routes, unless the ticket is explicitly marked route-specific with rationale.
+
 ---
 
 ## Implemented or mostly implemented (narrowed follow-ups only)
@@ -132,6 +137,14 @@ Items **21–24 are now implemented** (NFR worker depth, 3-sub-tab `NfrView`, an
   1. [x] **25) Asynchronous swarm migration (`2.3a`)** — Typed `BlackboardEvent` + `SwarmHandoffEdge`, `Command(goto=Send(...))` peer transitions with `MAX_SWARM_HOPS` + cycle prevention in [skill_graph.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_graph.py), and arbiter/dedup gate in [swarm_arbiter.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/swarm_arbiter.py).
   2. [x] **27) Eval-gated self-improvement optimizer (`2.3b`)** — Replay dataset + eval-gated patch proposer in [optimizer.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/optimizer.py) and `POST /api/optimizer/propose`, `GET /api/optimizer/proposals`, `POST /api/optimizer/proposals/{id}/decide` (`manage_admin` gated) in [main.py](/Users/sandeep/Projects/agentic-qa-pipeline/apps/api/main.py).
 - **Exit Criteria (DoD):** Verified in [test_phase4b_sprint4.py](/Users/sandeep/Projects/agentic-qa-pipeline/tests/test_phase4b_sprint4.py), full `pytest` suite, `evals.run_router_eval`, `evals.run_mutation_eval`, and `tsc --noEmit`.
+
+### Phase 4C — Dual-Route `/v2` UI IA Redesign (`docs/ui-mocks`, Slices 1–7)
+- **Goal:** Deliver the 4-group SaaS IA ([FIGMA-HANDOFF.md](/Users/sandeep/Projects/agentic-qa-pipeline/docs/ui-mocks/FIGMA-HANDOFF.md), [00-flow-map.html](/Users/sandeep/Projects/agentic-qa-pipeline/docs/ui-mocks/00-flow-map.html)) on `/v2` side-by-side with the existing `/` dark-navy app, sharing the same FastAPI backend (`:8000`) and `apiClient.ts` / `types.ts`.
+- **Included Item:**
+  1. **43) Dual-route `/v2` UI IA Redesign (Slices 1–7):**
+     - [x] **Sprint 5 (Slices 1–4 — Implemented):** `/v2` 4-group navigation shell + Global Top Context Bar + `/` ↔ `/v2` switcher ([V2Shell.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2Shell.tsx)), [V2RequirementsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2RequirementsView.tsx) (INVEST + Spec Health), [V2TestDesignView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2TestDesignView.tsx), and [V2RunCenterView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2RunCenterView.tsx) / [V2RunMonitorView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2RunMonitorView.tsx) / [V2RunResultsView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2RunResultsView.tsx) (+ Swarm Lab & Optimizer modals).
+     - [x] **Sprint 6 (Slices 5–7 — Implemented):** Dashboard decomposition + Action Center in [V2DashboardView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2DashboardView.tsx) and [V2ActionCenterView.tsx](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/v2/V2ActionCenterView.tsx), shared hooks extraction under [hooks/](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/hooks/) ([useQaBootstrapLoader.ts](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/hooks/useQaBootstrapLoader.ts), [usePlanningPoll.ts](/Users/sandeep/Projects/agentic-qa-pipeline/apps/web/src/components/hooks/usePlanningPoll.ts)), and `page.tsx`/`v2/page.tsx` API cleanup.
+- **Exit Criteria (DoD):** Both `/` and `/v2` run simultaneously on `:3000` with a switcher link; `tsc --noEmit` is green and targeted `/v2` parity checks pass (`test_phase4c_v2_ui.py`, `test_p1_18a_slice3.py`).
 
 ### Phase 5 — Sprint 5+: Team-Scale Infrastructure & Optional Evaluations
 - **Goal:** Enable multi-team horizontal scaling and run optional architectural/token-efficiency pilots.
@@ -618,7 +631,7 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
   - Update [nfr-performance-k6/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/nfr-performance-k6/SKILL.md), [context-recovery/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/context-recovery/SKILL.md) (selective verification on resume), and [impact-analysis/SKILL.md](/Users/sandeep/Projects/agentic-qa-pipeline/skills/impact-analysis/SKILL.md) (align with AST symbol matching).
 - **DoD:** `skills/_shared/GLOBAL_GUARDRAILS.md` and updated `SKILL.md` files pass skill-loader/frontmatter compliance tests and `evals/run_router_eval.py`.
 
-#### 41) Sprint-aware test execution, sprint readiness & Requirements triage filters
+#### 41) Sprint-aware test execution, sprint readiness & Requirements triage filters *(Phase 3B — Sprint 2 — Implemented)*
 - **Scope:** Add first-class sprint metadata, assignee triage filtering, and sprint-scoped execution across Jira adapters, Requirements, Campaigns (`18A`), and Dashboard readiness.
 - **Tasks:**
   - Add `sprint_id`, `sprint_name`, `sprint_state` (`active|future|closed`), and `assignee` (`displayName` or `"Unassigned"`) to `JiraIssue` / `Requirement` / `CampaignDefinition`, with `list_sprints()` and `fields=...,assignee` in `MockJiraAdapter` and `LiveJiraAdapter`.
@@ -636,6 +649,194 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
   - Create the three concise markdown policy files under `skills/_shared/` without duplicating `GLOBAL_GUARDRAILS.md`.
   - Update [skill_loader.py](/Users/sandeep/Projects/agentic-qa-pipeline/packages/agents/skill_loader.py) (or `assemble_subagent_prompt`) to inject only the policies declared/relevant to each skill, avoiding extra tool-call turns.
 - **DoD:** Skill compliance tests and `evals/run_router_eval.py` pass with zero regression in schema adherence or token budgets.
+
+#### 43) Dual-Route `/v2` UI IA Redesign (`docs/ui-mocks`, Slices 1–7) *(Phase 4C — Implemented)*
+- **Reference Mocks:** [FIGMA-HANDOFF.md](/Users/sandeep/Projects/agentic-qa-pipeline/docs/ui-mocks/FIGMA-HANDOFF.md), [00-flow-map.html](/Users/sandeep/Projects/agentic-qa-pipeline/docs/ui-mocks/00-flow-map.html), [00-landing.html](/Users/sandeep/Projects/agentic-qa-pipeline/docs/ui-mocks/00-landing.html) (`01`–`48`).
+- **Scope:** Implement the 12 top-level screens (**Planning:** Requirements, Test Design, Test Data | **Execution:** Run Center, Live Monitor, Results, NFR Specialists, Campaigns | **Quality & Release:** Dashboard, Traceability, Release Readiness | **Admin:** Configs) and 36 contextual/tertiary flows (`13`–`48`, including `38-swarm-lab`, `39-optimizer-proposals`, `40-optimizer-proposal-detail`, and `41`–`48`) under `/v2` (`apps/web/src/app/v2/page.tsx`) while keeping `/` intact as Classic UI.
+- **PR-Sized Slices:**
+  - **Slice 1 — Navigation skeleton & Global Top Context Bar:** `/v2` route with 4-group sidebar, active env (`prod-locked`/`sandbox`), Mode (`HITL`/`Autonomous`), Run ID, Time window (on Dashboard), and Classic `/` ↔ `/v2` switcher.
+  - **Slice 2 — Requirements + INVEST/Spec Health:** Absorb Wizard INVEST/spec visibility into `RequirementsView` (`02-requirements`, `17-import-jira`, `18-create-story`).
+  - **Slice 3 — Test Design screen:** Combined Risk Plan + Test Cases (`03-test-design`, `19-generate-cases`, `20-approve-plan`).
+  - **Slice 4 — Run Center + Live Monitor + Results split:** Split Wizard execution into `RunCenterView` (`05`, `38-swarm-lab`), `RunMonitorView` (`06`, `33`), and `RunResultsView` (`07`, `30`, `37`), plus Optimizer contextual views (`39`, `40`).
+  - **Slice 5 — Dashboard decomposition:** Split `DashboardView` into composable cards + Action Center (`01`, `16`).
+  - **Slice 6 — Shared data hooks & API cleanup:** Extract `apps/web/src/components/hooks/` and slim `page.tsx`.
+  - **Slice 7 — Regression & polish:** Verify `tsc --noEmit`, existing `/` Playwright tests (`test_p1_18a_slice3.py`), and `/v2` E2E parity.
+- **DoD:** `/` and `/v2` both work against `:8000`, `tsc --noEmit` exits `0`, and all backend + Playwright tests pass.
+
+---
+
+## Reviewed additions from `docs/backlog.docx` (prioritized)
+
+> Note: The docx used IDs `#40–#57`. To avoid collisions with existing backlog IDs `40–43`, these are tracked below as `44–61` with the original docx IDs in parentheses.
+
+### Priority order (recommended)
+
+1. **Foundational enabler (top priority among new items):** 62  
+2. **Immediate hardening / fail-fast:** 46, 48, 51, 45  
+3. **Scale + observability:** 44, 47, 49, 52  
+4. **New testing disciplines:** 53, 54, 55, 56, 57, 58  
+5. **Workflow/operational enablement:** 59, 60, 61, 63
+
+#### 44) Parallel execution, duration-weighted sharding & warm browser pool *(docx #40)*
+- **Impact/Effort/ROI:** High / Med-High / Very High
+- **Scope:** Add LPT shard planning, warm Playwright context pooling, and cross-shard artifact merging for campaigns and 5/5 verification.
+- **Draft kick-in policy (sharding_mode):**
+  - `off`: always serial (`1` shard).
+  - `on`: force sharding (respecting safety caps and allowlist/prod guardrails).
+  - `auto` *(default for CI; local default remains serial unless explicitly enabled)*:
+    - Enable sharding when **any** condition is true:
+      1. `eligible_tests >= 12`
+      2. `estimated_serial_duration_s >= 480` (8 minutes)
+      3. rolling `p95_campaign_duration_s` over last 5 comparable runs `>= 600` (10 minutes)
+    - Compute shard count as `clamp(ceil(estimated_serial_duration_s / 240), 2, 4)` and cap so each shard has at least 3 tests.
+    - Prerequisites before fan-out: pre-flight canary must pass (#46) and TDM lease checkout must succeed (#45).
+    - Failure handling: retry one shard bootstrap once; on second infra failure, degrade remaining workload to serial and mark run status `SHARD_DEGRADED` with reason.
+- **CI behavior:** keep existing aggregate pass/fail semantics and exit codes, while publishing per-shard JUnit/artifact bundles plus merged campaign summary.
+- **UI surfaces:** Campaigns, Configs.
+- **DoD:** 4-shard 40-test run reduces wall-clock by `>=60%` with shard skew `<15%`; live shard progress/skew visible in UI.
+
+#### 45) Shared-staging TDM checkout locking & compensating cleanup *(docx #41)*
+- **Impact/Effort/ROI:** High / Medium / Very High
+- **Scope:** Add `tdm_leases` with atomic checkout/release and guaranteed compensating cleanup for aborted/failed runs.
+- **UI surfaces:** Test Data.
+- **DoD:** No duplicate lease assignment under concurrent runs; cleanup outcome and active leases visible and force-releasable.
+
+#### 46) Pre-flight environment & auth canary gate *(docx #42)*
+- **Impact/Effort/ROI:** Med-High / Low / Very High
+- **Scope:** Mandatory preflight (`health + auth persona validity`) before worker dispatch; fail fast with explicit `ENV_BLOCKED`.
+- **UI surfaces:** Campaigns, Configs, contracts/types.
+- **DoD:** Unhealthy URL/expired auth halts in `<5s`, zero LLM calls, clear `ENV_BLOCKED` reason in UI.
+
+#### 47) Cross-layer failure correlation (`traceparent` -> backend traces/logs) *(docx #43)*
+- **Impact/Effort/ROI:** High / Medium / High
+- **Scope:** Inject correlation headers and attach scrubbed backend trace evidence to triage/defect artifacts.
+- **UI surfaces:** Campaigns, Release, Configs, contracts/types.
+- **DoD:** Backend `500/timeout` failures show correlated `trace_id` and scrubbed stack evidence in failure/defect views.
+
+#### 48) Breaking OpenAPI contract diff gate *(docx #44)*
+- **Impact/Effort/ROI:** Med-High / Low / Very High
+- **Scope:** Deterministic base-vs-head spec diff gating for breaking changes before E2E starts.
+- **UI surfaces:** Requirements.
+- **DoD:** Breaking schema edits fail in `<2s` with JSONPath-level citations + visible requirement warning badge.
+
+#### 49) Quarantine auto-expiry/promotion + failure video/waterfall cards *(docx #45)*
+- **Impact/Effort/ROI:** Medium / Low-Med / High
+- **Scope:** Auto-graduate/auto-escalate quarantine lifecycle and attach failure clips + failed network waterfall evidence.
+- **UI surfaces:** Release, NFR, contracts/types.
+- **DoD:** Quarantine auto-promotes after `10/10` passes, escalates after `>14d`; reviewers can triage via inline media/evidence.
+
+#### 50) Test suite health & debt hygiene pruner *(docx #46)*
+- **Impact/Effort/ROI:** Med-High / Medium / High
+- **Scope:** Detect duplicate/zero-signal/orphaned tests from traceability graph; HITL archive queue.
+- **UI surfaces:** Traceability.
+- **DoD:** Precision `>=90%` on fixture data; batch archive remains explicitly human-approved.
+
+#### 51) Deterministic shadow replay runner (proxy write-blocked) *(docx #47)*
+- **Impact/Effort/ROI:** Med-High / Medium / Med-High
+- **Scope:** Add write-blocked shadow replay mode for preview/staging with payload/status/DOM diff output.
+- **UI surfaces:** Configs, run launcher mode, contracts/types.
+- **DoD:** 100% mutating methods blocked; diffs classified as `SHADOW_DIFF` with structured report.
+
+#### 52) Compliance & release audit pack export *(docx #48)*
+- **Impact/Effort/ROI:** High / Low-Med / High
+- **Scope:** One-click immutable sign-off bundle (`zip + sha256 manifest + summary`) for release governance.
+- **UI surfaces:** Release.
+- **DoD:** Exported pack includes required evidence set + valid manifest checksum + no unredacted secrets.
+
+#### 53) i18n/RTL/pseudo-localization testing *(docx #49)*
+- **Impact/Effort/ROI:** Medium / Low / Very High
+- **Scope:** Add pseudo-loc expansion + RTL checks and clipped-text/overflow detectors.
+- **UI surfaces:** NFR, contracts/types.
+- **DoD:** Overflow/localization regressions surfaced with selector + screenshot evidence and low false positives.
+
+#### 54) AUT resilience/chaos fault-tolerance testing *(docx #50)*
+- **Impact/Effort/ROI:** High / Low-Med / Very High
+- **Scope:** Deterministic fault injection profiles (`429`, `503`, latency jitter, dropped connections) for critical journeys.
+- **UI surfaces:** NFR, contracts/types.
+- **DoD:** Graceful degradation assertions pass/fail deterministically on allowlisted envs with clear profile attribution.
+
+#### 55) GraphQL & gRPC schema grounding and protocol testing *(docx #51)*
+- **Impact/Effort/ROI:** Med-High / Medium / High
+- **Scope:** Extend grounding/generation beyond OpenAPI to GraphQL SDL/introspection and protobuf contracts.
+- **UI surfaces:** Requirements, NFR.
+- **DoD:** Grounded functional/authz tests generate and pass 5/5 gate with protocol provenance shown in UI.
+
+#### 56) Async/event-driven queue/webhook verification *(docx #52)*
+- **Impact/Effort/ROI:** High / Med-High / High
+- **Scope:** Add event-bus adapters + async verifier skill for eventual consistency, idempotency, ordering, and DLQ checks.
+- **UI surfaces:** Traceability, contracts/types.
+- **DoD:** End-to-end async flow verifies across 5/5 runs and renders explicit event-flow trace nodes.
+
+#### 57) Data/ETL/migration integrity testing *(docx #53)*
+- **Impact/Effort/ROI:** High / Med-High / High
+- **Scope:** Read-only SQL integrity assertions + migration safety analyzer for destructive/locking DDL.
+- **UI surfaces:** Test Data, Traceability, contracts/types.
+- **DoD:** Reconciliation/checksum and destructive migration issues fail verification with structured UI diagnostics.
+
+#### 58) Consumer-driven contract testing (Pact-style) *(docx #54)*
+- **Impact/Effort/ROI:** Med-High / Med-High / Med-High
+- **Scope:** Verify provider changes against registered consumer contracts on PRs (without full downstream env boot).
+- **UI surfaces:** Traceability, Release, contracts/types.
+- **DoD:** Provider-breaking change fails quickly and highlights impacted consumer services in release/traceability.
+
+#### 59) HITL auth/MFA handoff queue *(docx #55)*
+- **Impact/Effort/ROI:** High / Medium / High
+- **Scope:** Pause only blocked worker on auth/CAPTCHA/MFA expiration, notify user, resume shard after refreshed session capture.
+- **UI surfaces:** global action queue, run monitor, configs.
+- **DoD:** Auth-blocked runs become resumable without killing full campaign; auditable handoff lifecycle captured.
+
+#### 60) Interactive test & fixture playground *(docx #56)*
+- **Impact/Effort/ROI:** Med-High / Medium / High
+- **Scope:** Split-pane dry-run editor for generated tests/fixtures with 1x/5x validation and promote-to-memory action.
+- **UI surfaces:** run wizard, test design, test data.
+- **DoD:** Users can edit/validate generated assets pre-promotion; promotion captures provenance and approval actor.
+
+#### 61) Quality ROI & token-efficiency ledger *(docx #57)*
+- **Impact/Effort/ROI:** High / Medium / High
+- **Scope:** Executive telemetry strip for escaped bugs prevented, CI hours saved, cost per verified test, and top flaky modules.
+- **UI surfaces:** dashboard/overview, release analytics.
+- **DoD:** Metrics are reproducible from persisted run/trace data with time-window filters and export support.
+
+#### 62) Code & Function DAG Navigator (Graphify-first, token-aware) *(implemented)*
+- **Impact/Effort/ROI:** High / Medium / High
+- **Priority:** Foundational enabler for #44, `qa-pipe ci --pr` impact narrowing, and traceability depth; implement before broad scale-out/testing-discipline waves.
+- **Suggested slot:** Immediate next implementation slice (before other pending waves).
+- **Scope:** Add a code navigation graph/DAG for modules, symbols, and call edges to support impact analysis, root-cause tracing, and safer auto-generated test targeting.
+- **Option evaluation (for this repo; ~132 TS/Py code files):**
+  - **Option A — Graphify MCP + local edge cache (recommended):**
+    - **Features supported:** symbol graph, cross-file references, call/dependency edges, multi-repo path.
+    - **Features we will use:** impacted-symbol expansion for `qa-pipe ci --pr`, requirement-to-code trace enrichment, duplicate-test detection input.
+    - **Token consumption:** low (`~100–400` tokens/query; graph lookup first, LLM only for explanation).
+    - **Cost model:** OSS/self-hosted MCP path (infra-only cost).
+    - **Runtime overhead:** initial graph build `~20–90s`; incremental diff refresh `~2–10s`.
+  - **Option B — Local Tree-sitter DAG extractor + NetworkX/SQLite (fallback):**
+    - **Features supported:** deterministic AST-level call/import DAG, strong local control, no external service dependency.
+    - **Features we will use:** CI impact set narrowing + local traceability joins.
+    - **Token consumption:** low-medium (`~150–600` tokens/query) when summarizing neighborhoods.
+    - **Cost model:** OSS (engineering time cost only).
+    - **Runtime overhead:** initial parse `~15–60s`; incremental file refresh `<5s`.
+  - **Option C — Managed code intelligence platform (e.g., Sourcegraph-class):**
+    - **Features supported:** enterprise code graph/search, cross-repo indexing, rich UI.
+    - **Features we will use:** limited subset unless organization already standardized on it.
+    - **Token consumption:** medium (`~400–1500` tokens/query) when pulling larger context blocks.
+    - **Cost model:** freemium/paid tiers (seat + compute/indexing constraints).
+    - **Runtime overhead:** repo sync/index `~2–10m` initially; incremental usually faster but externally rate-limited.
+- **Recommendation:** implement Option A first; keep Option B as an in-repo deterministic fallback if Graphify is unavailable.
+- **Deliverables:** `packages/core/code_graph.py` adapter, persisted symbol-edge cache table, `/api/code-graph/query` endpoint, and UI inspector under Traceability/Configs.
+- **DoD:** PR impact mode can return symbol-level impacted DAG nodes in `<1.5s` p95 on warm cache, with reproducible output and no direct secret exposure.
+- **Implementation status:** ✅ completed on current branch with Graphify-first cache/query service, PR impact expansion integration, and dual-route (`/` + `/v2`) DAG inspectors in both Traceability and Configs.
+
+#### 63) Continuous refactoring & maintainability guardrails (SOLID + patterns)
+- **Impact/Effort/ROI:** High / Medium / High
+- **Priority:** Ongoing engineering quality track; apply during all new development without widening feature scope.
+- **Scope:** Keep codebase maintainable by applying SOLID principles, proven design patterns where appropriate, and focused refactors in touched areas while preserving behavior.
+- **Policy for new development:**
+  - Refactor in-scope touched modules when complexity/duplication blocks clarity or extensibility.
+  - Prefer incremental extraction (single-responsibility services/helpers, interface-based seams, composable UI/state hooks) over large rewrites.
+  - Keep refactors behavior-preserving unless a requirement explicitly changes behavior.
+  - Every refactor must include targeted validation for impacted flows (tests/type checks) and must not weaken assertions.
+- **Delivery constraints:** no broad opportunistic rewrites; no cross-cutting churn outside directly impacted paths; preserve existing API contracts unless separately approved.
+- **DoD:** New feature PRs touching complex areas include necessary local refactors, all impacted checks pass, and no regression is introduced in affected workflows.
 
 ---
 

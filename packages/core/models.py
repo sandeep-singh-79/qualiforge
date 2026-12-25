@@ -60,6 +60,23 @@ class SpecAndCode(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_now)
 
 
+class CodeGraphEdge(SQLModel, table=True):
+    __tablename__ = "code_graph_edges"
+    __table_args__ = (
+        UniqueConstraint("source_symbol", "target_symbol", "relation", "provider", name="uq_code_graph_edge"),
+    )
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    source_symbol: str = Field(index=True)
+    target_symbol: str = Field(index=True)
+    relation: str = Field(default="calls", index=True)
+    provider: str = Field(default="graphify", index=True)
+    source_file: Optional[str] = None
+    target_file: Optional[str] = None
+    graph_hash: Optional[str] = Field(default=None, index=True)
+    updated_at: datetime = Field(default_factory=_now, index=True)
+
+
 class TestCase(SQLModel, table=True):
     __tablename__ = "tests"
 

@@ -526,7 +526,7 @@ export default function V2Page() {
       )}
 
       {activeTab === "traceability" && (
-        <V2TraceabilityView traceability={traceability} errorMsg={errorMsg} onRetry={() => void loadActiveTab()} />
+        <V2TraceabilityView apiBase={API_BASE} traceability={traceability} errorMsg={errorMsg} onRetry={() => void loadActiveTab()} />
       )}
 
       {activeTab === "release" && (

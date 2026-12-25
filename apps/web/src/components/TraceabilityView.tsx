@@ -1,12 +1,15 @@
 "use client";
 import React, { useState } from "react";
+import { CodeGraphInspectorPanel } from "./CodeGraphInspectorPanel";
 import { TraceabilityData, cardStyle } from "./types";
 
 export function TraceabilityView({
+  apiBase,
   traceability,
   onRetry,
   errorMsg,
 }: {
+  apiBase: string;
   traceability: TraceabilityData;
   onRetry?: () => void;
   errorMsg?: string;
@@ -202,6 +205,8 @@ export function TraceabilityView({
           )}
         </>
       )}
+
+      <CodeGraphInspectorPanel apiBase={apiBase} variant="classic" />
     </>
   );
 }

@@ -43,5 +43,6 @@ Treat this as a project-only allowlist; do not broaden to unrelated global catal
 - Use awesome-copilot assets as assistive overlays for analysis, generation, and reviews.
 - Keep adoption project-scoped: no auto-install scripts should perform global plugin/skill installation.
 - Keep context bounded: pass only task-relevant files/artifacts and avoid broad repo dumps.
+- For code-graph work (backlog #62), prefer Graphify-first refresh via `GRAPHIFY_MCP_REFRESH_CMD`; if unavailable, explicitly fall back to cached/local `graphify-out/graph.json`.
 - Enforce maximum 3 outer explain/fix loops; if unresolved after loop 3, escalate options.
 - Preserve test rigor: never weaken assertions, never add static waits, and always run targeted validation for touched areas.
