@@ -12,6 +12,7 @@ import { RequirementsView } from "../components/RequirementsView";
 import { SwarmLabView } from "../components/SwarmLabView";
 import { TdmFixture, TdmPersona, TestDataView } from "../components/TestDataView";
 import { TraceabilityView } from "../components/TraceabilityView";
+import { useQaBootstrapLoader } from "../components/hooks/useQaBootstrapLoader";
 import {
   CampaignDefinitionItem,
   CircuitBreakers,
@@ -83,17 +84,13 @@ export default function HomePage() {
     require_hitl_on_sync: true,
   });
   const [dashboardWindow, setDashboardWindow] = useState<"all" | "24h" | "7d">("all");
+  const loadQaBootstrap = useQaBootstrapLoader(API_BASE);
 
   const loadBootstrap = useCallback(async () => {
     setGlobalError("");
     try {
-      const [iss, prov, integ, brk, envs] = await Promise.all([
-        apiRequest<JiraIssue[]>(`${API_BASE}/api/jira/issues`),
-        apiRequest<ProviderInfo[]>(`${API_BASE}/api/settings/providers`),
-        apiRequest<IntegrationInfo[]>(`${API_BASE}/api/settings/integrations`),
-        apiRequest<CircuitBreakers>(`${API_BASE}/api/settings/circuit-breakers`),
-        apiRequest<EnvironmentProfile[]>(`${API_BASE}/api/settings/environments`),
-      ]);
+      const { issues: iss, providers: prov, integrations: integ, breakers: brk, environments: envs } =
+        await loadQaBootstrap();
       setIssues(iss);
       setProviders(prov);
       setIntegrations(integ);
@@ -107,7 +104,7 @@ export default function HomePage() {
     } catch (err) {
       setGlobalError(err instanceof ApiError ? `API Error (${err.status}): ${err.message}` : "Failed to connect to QA API");
     }
-  }, []);
+  }, [loadQaBootstrap]);
 
   const loadActiveTab = useCallback(async () => {
     setTabError("");

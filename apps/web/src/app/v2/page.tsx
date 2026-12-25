@@ -34,6 +34,8 @@ import { V2ActionCenterView } from "../../components/v2/V2ActionCenterView";
 import { V2TraceabilityView } from "../../components/v2/V2TraceabilityView";
 import { V2ReleaseView } from "../../components/v2/V2ReleaseView";
 import { V2ConfigsView } from "../../components/v2/V2ConfigsView";
+import { usePlanningPoll } from "../../components/hooks/usePlanningPoll";
+import { useQaBootstrapLoaderWithSprints } from "../../components/hooks/useQaBootstrapLoader";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
 
@@ -122,20 +124,21 @@ export default function V2Page() {
   const [groupRepeatedCampaigns, setGroupRepeatedCampaigns] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const loadQaBootstrap = useQaBootstrapLoaderWithSprints(API_BASE);
 
   const loadBootstrap = useCallback(async () => {
     setErrorMsg("");
     try {
-      const [iss, spResp, prov, integ, brk, envs] = await Promise.all([
-        apiRequest<JiraIssue[]>(`${API_BASE}/api/jira/issues`),
-        apiRequest<{ sprints: SprintInfo[] }>(`${API_BASE}/api/sprints`),
-        apiRequest<ProviderInfo[]>(`${API_BASE}/api/settings/providers`),
-        apiRequest<IntegrationInfo[]>(`${API_BASE}/api/settings/integrations`),
-        apiRequest<CircuitBreakers>(`${API_BASE}/api/settings/circuit-breakers`),
-        apiRequest<EnvironmentProfile[]>(`${API_BASE}/api/settings/environments`),
-      ]);
+      const {
+        issues: iss,
+        sprints: sprintRows,
+        providers: prov,
+        integrations: integ,
+        breakers: brk,
+        environments: envs,
+      } = await loadQaBootstrap();
       setIssues(iss);
-      setSprints(spResp.sprints || []);
+      setSprints(sprintRows);
       setProviders(prov);
       setIntegrations(integ);
       setBreakers(brk);
@@ -146,7 +149,7 @@ export default function V2Page() {
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to connect to QA API");
     }
-  }, []);
+  }, [loadQaBootstrap]);
 
   const loadActiveTab = useCallback(async () => {
     setErrorMsg("");
@@ -206,25 +209,27 @@ export default function V2Page() {
     void loadActiveTab();
   }, [loadActiveTab]);
 
-  useEffect(() => {
-    if (activeTab !== "live-monitor") return;
-    const timer = setInterval(() => {
-      if (!pipelineResult?.run_id) return;
-      void apiRequest<{ steps?: Array<{ step_id: string; title: string; state: string }> } | null>(
-        `${API_BASE}/api/planning/current?run_id=${encodeURIComponent(pipelineResult.run_id)}`
-      )
-        .then((plan) => {
-          if (plan?.steps) setPlanningSteps(normalizePlanningSteps(plan.steps));
-          setMonitorError("");
-          setLastPolledAt(new Date().toLocaleTimeString());
-          setLastPolledMs(Date.now());
-        })
-        .catch((err) => {
-          setMonitorError(err instanceof ApiError ? err.message : "Live monitor polling failed");
-        });
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [activeTab, pipelineResult?.run_id]);
+  const handlePlanningSteps = useCallback(
+    (steps: Array<{ step_id: string; title: string; state: string }>) =>
+      setPlanningSteps(normalizePlanningSteps(steps)),
+    []
+  );
+  const handlePlanningPollSuccess = useCallback(() => {
+    setLastPolledAt(new Date().toLocaleTimeString());
+    setLastPolledMs(Date.now());
+  }, []);
+  const handlePlanningPollError = useCallback((message: string) => {
+    setMonitorError(message);
+  }, []);
+
+  usePlanningPoll({
+    apiBase: API_BASE,
+    runId: pipelineResult?.run_id,
+    enabled: activeTab === "live-monitor",
+    onSteps: handlePlanningSteps,
+    onSuccess: handlePlanningPollSuccess,
+    onError: handlePlanningPollError,
+  });
 
   async function startPipelineRun() {
     if (loading) return;
