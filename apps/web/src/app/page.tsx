@@ -6,8 +6,10 @@ import { CampaignsView } from "../components/CampaignsView";
 import { ConfigsView } from "../components/ConfigsView";
 import { DashboardView } from "../components/DashboardView";
 import { NfrView } from "../components/NfrView";
+import { OptimizerView } from "../components/OptimizerView";
 import { ReleaseView } from "../components/ReleaseView";
 import { RequirementsView } from "../components/RequirementsView";
+import { SwarmLabView } from "../components/SwarmLabView";
 import { TdmFixture, TdmPersona, TestDataView } from "../components/TestDataView";
 import { TraceabilityView } from "../components/TraceabilityView";
 import {
@@ -147,6 +149,9 @@ export default function HomePage() {
         ]);
         setReleaseReport(rel);
         setCampaigns(camps);
+      } else if (activeTab === "swarm") {
+        const tr = await apiRequest<SubagentRunTrace | null>(`${API_BASE}/api/router/latest-trace`);
+        setLatestTrace(tr);
       }
     } catch (err) {
       setTabError(err instanceof ApiError ? err.message : "Failed to load tab data");
@@ -299,9 +304,11 @@ export default function HomePage() {
     { id: "wizard", label: "Verification Wizard", short: "QA" },
     { id: "nfr", label: "NFR Specialists", short: "NF" },
     { id: "campaigns", label: "Campaigns", short: "CP" },
+    { id: "swarm", label: "Swarm Lab", short: "SW" },
     { id: "traceability", label: "Traceability", short: "TR" },
     { id: "release", label: "Release Readiness", short: "RL" },
     { id: "configs", label: "Settings & Configs", short: "CF" },
+    { id: "optimizer", label: "Optimizer", short: "OP" },
   ];
 
   return (
@@ -359,6 +366,25 @@ export default function HomePage() {
             </button>
           );
         })}
+
+        <div style={{ marginTop: "auto", paddingTop: 12, borderTop: "1px solid #1e293b" }}>
+          <a
+            href="/v2"
+            style={{
+              display: "block",
+              textAlign: "center",
+              padding: "8px 10px",
+              borderRadius: 8,
+              background: "#1e293b",
+              color: "#93c5fd",
+              textDecoration: "none",
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            {sidebarCollapsed ? "v2" : "Try v2 UI →"}
+          </a>
+        </div>
       </aside>
 
       <main className="main-content">
@@ -628,6 +654,15 @@ export default function HomePage() {
                 >
                   {loading ? "Running Verification..." : "Run Verification Pipeline"}
                 </button>
+                <button
+                  onClick={() => setActiveTab("swarm")}
+                  style={{ marginTop: 10, marginLeft: 10, padding: "10px 20px", borderRadius: 8, background: "#1e293b", color: "#93c5fd", fontWeight: 700, border: "1px solid #334155" }}
+                >
+                  Open Swarm Lab
+                </button>
+                <p style={{ marginTop: 10, color: "#94a3b8", fontSize: 12 }}>
+                  Swarm is triggered via Router Dry-Run in Swarm Lab. Pipeline run mode remains HITL/Autonomous.
+                </p>
               </section>
             )}
 
@@ -918,9 +953,11 @@ export default function HomePage() {
 
         {activeTab === "nfr" && <NfrView apiBase={API_BASE} environments={environments} report={nfrReport} setReport={setNfrReport} deepReport={uxDeepReport} setDeepReport={setUxDeepReport} />}
         {activeTab === "campaigns" && <CampaignsView apiBase={API_BASE} campaigns={campaigns} issues={issues} environments={environments} loading={tabLoading} errorMsg={tabError} onRefresh={() => void loadActiveTab()} />}
+        {activeTab === "swarm" && <SwarmLabView apiBase={API_BASE} latestTrace={latestTrace} onTraceUpdated={setLatestTrace} />}
         {activeTab === "traceability" && <TraceabilityView traceability={traceability} errorMsg={tabError} onRetry={() => void loadActiveTab()} />}
         {activeTab === "release" && <ReleaseView apiBase={API_BASE} releaseVersion={releaseVersion} setReleaseVersion={setReleaseVersion} releaseReport={releaseReport} setReleaseReport={setReleaseReport} campaigns={campaigns} />}
-        {activeTab === "configs" && <ConfigsView apiBase={API_BASE} providers={providers} setProviders={setProviders} integrations={integrations} setIntegrations={setIntegrations} breakers={breakers} setBreakers={setBreakers} environments={environments} setEnvironments={setEnvironments} />}
+        {activeTab === "configs" && <ConfigsView apiBase={API_BASE} providers={providers} setProviders={setProviders} integrations={integrations} setIntegrations={setIntegrations} breakers={breakers} setBreakers={setBreakers} environments={environments} setEnvironments={setEnvironments} onOpenOptimizer={() => setActiveTab("optimizer")} />}
+        {activeTab === "optimizer" && <OptimizerView apiBase={API_BASE} />}
       </main>
     </div>
   );

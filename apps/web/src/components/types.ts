@@ -1,7 +1,32 @@
 import React from "react";
 
-export type NavTab = "dashboard" | "requirements" | "testdata" | "wizard" | "nfr" | "campaigns" | "traceability" | "release" | "configs";
+export type NavTab =
+  | "dashboard"
+  | "requirements"
+  | "testdata"
+  | "wizard"
+  | "nfr"
+  | "campaigns"
+  | "traceability"
+  | "release"
+  | "configs"
+  | "swarm"
+  | "optimizer";
 export type WizardStage = "scope" | "invest" | "plan" | "explore" | "proposals" | "execute" | "healer";
+export type V2NavTab =
+  | "requirements"
+  | "test-design"
+  | "test-data"
+  | "run-center"
+  | "live-monitor"
+  | "results"
+  | "nfr"
+  | "campaigns"
+  | "dashboard"
+  | "action-center"
+  | "traceability"
+  | "release"
+  | "configs";
 
 export type ProviderInfo = {
   provider: string;
@@ -379,8 +404,43 @@ export type SubagentRunTrace = {
   run_id: string;
   final_verdict: string;
   events: SubagentAssignmentEvent[];
+  handoff_edges?: Array<{
+    from_skill: string;
+    to_skill: string;
+    topic: string;
+    hop_depth: number;
+    deduped?: boolean;
+  }>;
+  blackboard_events?: Array<{
+    event_id: string;
+    run_id: string;
+    topic: string;
+    source_skill: string;
+    target_skill?: string | null;
+    dedup_key?: string;
+  }>;
+  deduped_count?: number;
   fallback_count?: number;
   total_latency_ms?: number;
+  created_at: string;
+};
+
+export type OptimizerProposal = {
+  id: string;
+  status: "ready_for_review" | "blocked_by_eval" | "approved" | "rejected" | string;
+  target_file: string;
+  diff_text: string;
+  candidate_ids: string[];
+  eval_report: {
+    gate_passed?: boolean;
+    routing_accuracy?: number;
+    guardrail_pass_rate?: number;
+    mutation_kill_rate?: number;
+    [k: string]: unknown;
+  };
+  created_by: string;
+  decided_by?: string | null;
+  decision_reason?: string | null;
   created_at: string;
 };
 

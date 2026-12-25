@@ -13,6 +13,7 @@ export function ConfigsView({
   setBreakers,
   environments,
   setEnvironments,
+  onOpenOptimizer,
 }: {
   apiBase: string;
   providers: ProviderInfo[];
@@ -23,6 +24,7 @@ export function ConfigsView({
   setBreakers: (b: CircuitBreakers) => void;
   environments: EnvironmentProfile[];
   setEnvironments: (e: EnvironmentProfile[]) => void;
+  onOpenOptimizer?: () => void;
 }) {
   const [providerName, setProviderName] = useState("anthropic");
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -304,6 +306,16 @@ export function ConfigsView({
         <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: 14 }}>
           AI Providers, Encrypted Tool Credentials, and Circuit Breakers
         </p>
+        {onOpenOptimizer && (
+          <div style={{ marginTop: 10 }}>
+            <button
+              onClick={onOpenOptimizer}
+              style={{ padding: "8px 12px", borderRadius: 8, background: "#1e293b", color: "#93c5fd", border: "1px solid #334155", fontSize: 12, fontWeight: 600 }}
+            >
+              Open Optimizer Proposals →
+            </button>
+          </div>
+        )}
       </header>
 
       {errorMsg && (

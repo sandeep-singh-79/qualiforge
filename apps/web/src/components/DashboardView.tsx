@@ -458,7 +458,9 @@ export function DashboardView({
         <summary style={{ cursor: "pointer", fontWeight: 700, fontSize: 15, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span>
             Subagent Assignment Trace
-            {trace ? ` • ${trace.run_id} (${trace.final_verdict}) • fallbacks=${trace.fallback_count ?? 0} • ${trace.total_latency_ms ?? 0}ms` : " (No trace yet)"}
+            {trace
+              ? ` • ${trace.run_id} (${trace.final_verdict}) • deduped=${trace.deduped_count ?? 0} • handoffs=${trace.handoff_edges?.length ?? 0} • fallbacks=${trace.fallback_count ?? 0} • ${trace.total_latency_ms ?? 0}ms`
+              : " (No trace yet)"}
           </span>
         </summary>
         <div style={{ marginTop: 12 }}>
