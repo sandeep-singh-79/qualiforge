@@ -16,6 +16,51 @@ Prioritization uses:
 
 ---
 
+## 2026-12-26 — Usability fixes implemented (Sprint 8 continuation, `/` + `/v2`)
+
+The following usability items were implemented today and validated in regression/proof pass:
+
+1. **Dedicated Defects workflow (v2)**
+   - Added new **Defects** workspace in `/v2` navigation and page routing.
+   - Implemented draft-first defect authoring UI (story mapping, classification, expected/actual, evidence paths).
+   - Added explicit **Log Defect** action with outbox-backed sync semantics and queue/warning feedback.
+
+2. **Defect draft persistence + API support**
+   - Added persisted `defect_drafts` table (SQLModel) and supporting backend APIs:
+     - `GET /api/defects`
+     - `POST /api/defects/drafts`
+     - `POST /api/defects/drafts/{draft_id}/log`
+   - Fixed a detached-session failure in draft logging flow to ensure successful defect sync.
+
+3. **Traceability UX improvements (v2)**
+   - Added clear selected-row visual cue in Trace Matrix.
+   - Added per-requirement defect counts.
+   - Added linked-defect context in requirement coverage detail and **Open Defects** shortcut.
+
+4. **Risk Plan & Test Cases linkage improvements (v2)**
+   - Added **Story** and **Sprint** columns in Test Case Table.
+   - Added story and sprint filters for focused analysis.
+
+5. **Requirements status-action feedback fix (v2)**
+   - Updated status-chip rendering to reflect actual persisted status values (`active`, `superseded`, `removed`) instead of collapsing to generic ready-state.
+
+6. **Verification Wizard manual-stage behavior (classic `/`)**
+   - Enabled direct navigation to all wizard stages (2–7 no longer locked behind prior stage completion).
+   - Added explicit manual-mode guidance message.
+   - Added stage-level **Re-run this step** actions on stages where run artifacts are present.
+
+7. **Classic Defects visibility**
+   - Added **Defects** nav tab to classic `/` and a summary panel showing draft/logged/queued status counts.
+
+8. **Documentation updates**
+   - Updated [USAGE_GUIDE.md](/Users/sandeep/Projects/agentic-qa-pipeline/docs/USAGE_GUIDE.md) to document the implemented usability behavior:
+     - dedicated Defects workflow,
+     - traceability selection/defect linkage updates,
+     - story/sprint linkage in test design,
+     - manual-stage wizard behavior.
+
+---
+
 ## Implemented or mostly implemented (narrowed follow-ups only)
 
 1. **Skill-to-subagent router (Pre-2.3a)** — core implementation done  
@@ -676,6 +721,41 @@ Each card includes concrete execution scope, deliverables, dependencies, and acc
 3. **Scale + observability:** 44, 47, 49, 52  
 4. **New testing disciplines:** 53, 54, 55, 56, 57, 58  
 5. **Workflow/operational enablement:** 59, 60, 61, 63
+
+### Sprintized backlog (recommended)
+
+- **Cross-sprint invariant:** all UI/API changes must preserve parity for both dashboard routes: Classic `/` and IA `/v2`.
+
+#### Sprint 7 — Graphify foundation *(completed)*
+- 62 (implemented): Code & Function DAG Navigator.
+
+#### Sprint 8 — Reliability guardrails first
+- 46: Pre-flight environment & auth canary gate.
+- 48: Breaking OpenAPI contract diff gate.
+- 51: Deterministic shadow replay runner.
+- 45: Shared-staging TDM checkout locking & cleanup.
+
+#### Sprint 9 — Scale & deep observability
+- 44: Parallel execution + duration-weighted sharding + warm browser pool.
+- 47: Cross-layer failure correlation (`traceparent` -> traces/logs).
+- 49: Quarantine auto-expiry/promotion + failure media/waterfall evidence.
+- 52: Compliance & release audit pack export.
+
+#### Sprint 10 — New testing disciplines wave 1
+- 53: i18n/RTL/pseudo-localization testing.
+- 54: AUT resilience/chaos fault-tolerance testing.
+- 55: GraphQL & gRPC schema grounding/testing.
+
+#### Sprint 11 — New testing disciplines wave 2
+- 56: Async/event-driven queue/webhook verification.
+- 57: Data/ETL/migration integrity testing.
+- 58: Consumer-driven contract testing.
+
+#### Sprint 12 — Workflow/ops enablement
+- 59: HITL auth/MFA handoff queue.
+- 60: Interactive test & fixture playground.
+- 61: Quality ROI & token-efficiency ledger.
+- 63: Continuous refactoring & maintainability guardrails (applies in every sprint; tracked here for governance visibility).
 
 #### 44) Parallel execution, duration-weighted sharding & warm browser pool *(docx #40)*
 - **Impact/Effort/ROI:** High / Med-High / Very High

@@ -22,6 +22,7 @@ const NAV_GROUPS: Array<{
       { id: "requirements", label: "Requirements" },
       { id: "test-design", label: "Test Plan & Design" },
       { id: "test-data", label: "Test Data" },
+      { id: "defects", label: "Defects" },
     ],
   },
   {
@@ -44,6 +45,7 @@ const TAB_TITLES: Record<V2NavTab, string> = {
   requirements: "Requirements & Spec Health",
   "test-design": "Test Design",
   "test-data": "Test Data",
+  defects: "Defects",
   "run-center": "Run Center",
   "live-monitor": "Live Monitor",
   results: "Results",

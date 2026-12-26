@@ -11,6 +11,9 @@ import {
   JiraIssue,
   NfrSuiteReport,
   PipelineResult,
+  DefectDraftItem,
+  DefectLoggedItem,
+  DefectQueueItem,
   ProviderInfo,
   ReleaseReport,
   SprintInfo,
@@ -34,6 +37,7 @@ import { V2ActionCenterView } from "../../components/v2/V2ActionCenterView";
 import { V2TraceabilityView } from "../../components/v2/V2TraceabilityView";
 import { V2ReleaseView } from "../../components/v2/V2ReleaseView";
 import { V2ConfigsView } from "../../components/v2/V2ConfigsView";
+import { V2DefectsView } from "../../components/v2/V2DefectsView";
 import { usePlanningPoll } from "../../components/hooks/usePlanningPoll";
 import { useQaBootstrapLoaderWithSprints } from "../../components/hooks/useQaBootstrapLoader";
 
@@ -71,8 +75,9 @@ function dedupeCampaignsByName(items: CampaignDefinitionItem[]): CampaignDefinit
 
 function mapClassicTabToV2(tab: string): V2NavTab {
   if (tab === "wizard") return "run-center";
+  if (tab === "defects") return "defects";
   if (tab === "testdata") return "test-data";
-  if (tab === "requirements" || tab === "nfr" || tab === "campaigns" || tab === "dashboard" || tab === "traceability" || tab === "release" || tab === "configs") {
+  if (tab === "requirements" || tab === "nfr" || tab === "campaigns" || tab === "dashboard" || tab === "traceability" || tab === "release" || tab === "configs" || tab === "defects") {
     return tab;
   }
   return "dashboard";
@@ -105,6 +110,11 @@ export default function V2Page() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [latestTrace, setLatestTrace] = useState<SubagentRunTrace | null>(null);
   const [traceability, setTraceability] = useState<TraceabilityData>({});
+  const [defectDrafts, setDefectDrafts] = useState<DefectDraftItem[]>([]);
+  const [loggedDefects, setLoggedDefects] = useState<DefectLoggedItem[]>([]);
+  const [queuedDefects, setQueuedDefects] = useState<DefectQueueItem[]>([]);
+  const [defectStatusMsg, setDefectStatusMsg] = useState("");
+  const [defectWarningMsg, setDefectWarningMsg] = useState("");
   const [campaigns, setCampaigns] = useState<CampaignDefinitionItem[]>([]);
   const [nfrReport, setNfrReport] = useState<NfrSuiteReport | null>(null);
   const [uxDeepReport, setUxDeepReport] = useState<UsabilityUxDeepReport | null>(null);
@@ -171,6 +181,15 @@ export default function V2Page() {
         setIssues(iss);
         setSprints(spResp.sprints || []);
         setTraceability(tr);
+      } else if (activeTab === "defects") {
+        const [iss, defectData] = await Promise.all([
+          apiRequest<JiraIssue[]>(`${API_BASE}/api/jira/issues`),
+          apiRequest<{ drafts: DefectDraftItem[]; logged: DefectLoggedItem[]; queued: DefectQueueItem[] }>(`${API_BASE}/api/defects`),
+        ]);
+        setIssues(iss);
+        setDefectDrafts(defectData.drafts || []);
+        setLoggedDefects(defectData.logged || []);
+        setQueuedDefects(defectData.queued || []);
       } else if (activeTab === "test-data") {
         const res = await apiRequest<{ personas: TdmPersona[]; fixtures: TdmFixture[] }>(`${API_BASE}/api/tdm/fixtures`);
         setTdmFixtures(res.fixtures || []);
@@ -399,7 +418,56 @@ export default function V2Page() {
         <V2TestDesignView
           pipelineResult={pipelineResult}
           traceability={traceability}
+          issues={issues}
+          sprints={sprints}
           onOpenRunCenter={() => setActiveTab("run-center")}
+        />
+      )}
+
+      {activeTab === "defects" && (
+        <V2DefectsView
+          issues={issues}
+          drafts={defectDrafts}
+          logged={loggedDefects}
+          queued={queuedDefects}
+          loading={loading}
+          statusMsg={defectStatusMsg}
+          warningMsg={defectWarningMsg}
+          onRefresh={() => void loadActiveTab()}
+          onSaveDraft={async (draft) => {
+            setDefectStatusMsg("");
+            setDefectWarningMsg("");
+            await apiRequest(`${API_BASE}/api/defects/drafts`, {
+              method: "POST",
+              body: JSON.stringify({
+                id: draft.id,
+                jira_key: draft.jira_key,
+                summary: draft.summary,
+                description: draft.description,
+                expected_behavior: draft.expected_behavior,
+                actual_behavior: draft.actual_behavior,
+                evidence_paths: draft.evidence_paths.split(",").map((p) => p.trim()).filter(Boolean),
+                classification: draft.classification,
+              }),
+            });
+            setDefectStatusMsg("Defect draft saved.");
+            await loadActiveTab();
+          }}
+          onLogDraft={async (id) => {
+            setDefectStatusMsg("");
+            setDefectWarningMsg("");
+            const out = await apiRequest<{ queued: boolean; warning?: string; external_bug_key?: string }>(
+              `${API_BASE}/api/defects/drafts/${encodeURIComponent(id)}/log`,
+              { method: "POST", body: JSON.stringify({ actor_id: "v2-ui" }) }
+            );
+            if (out.queued) {
+              setDefectWarningMsg(out.warning || "Connector unavailable; defect remains queued in outbox.");
+              setDefectStatusMsg("Defect queued for sync.");
+            } else {
+              setDefectStatusMsg(`Defect logged${out.external_bug_key ? ` (${out.external_bug_key})` : ""}.`);
+            }
+            await loadActiveTab();
+          }}
         />
       )}
 
@@ -526,7 +594,7 @@ export default function V2Page() {
       )}
 
       {activeTab === "traceability" && (
-        <V2TraceabilityView apiBase={API_BASE} traceability={traceability} errorMsg={errorMsg} onRetry={() => void loadActiveTab()} />
+        <V2TraceabilityView apiBase={API_BASE} traceability={traceability} errorMsg={errorMsg} onRetry={() => void loadActiveTab()} onOpenDefects={() => setActiveTab("defects")} />
       )}
 
       {activeTab === "release" && (
@@ -544,10 +612,13 @@ export default function V2Page() {
         <V2ConfigsView
           apiBase={API_BASE}
           providers={providers}
+          setProviders={setProviders}
           integrations={integrations}
+          setIntegrations={setIntegrations}
           breakers={breakers}
           setBreakers={setBreakers}
           environments={environments}
+          setEnvironments={setEnvironments}
           onOpenOptimizer={() => setActiveTab("results")}
         />
       )}

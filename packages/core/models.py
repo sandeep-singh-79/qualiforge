@@ -173,6 +173,26 @@ class Defect(SQLModel, table=True):
     version: int = 1
 
 
+class DefectDraftItem(SQLModel, table=True):
+    __tablename__ = "defect_drafts"
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    jira_key: str = Field(index=True)
+    summary: str
+    description: str = ""
+    expected_behavior: str = ""
+    actual_behavior: str = ""
+    evidence_json: str = "[]"
+    classification: str = "product_bug"
+    status: str = Field(default="draft", index=True)  # draft | queued | logged | failed
+    external_bug_key: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, unique=True, index=True)
+    last_error: Optional[str] = None
+    created_by: str = "ui-user"
+    updated_at: datetime = Field(default_factory=_now)
+    created_at: datetime = Field(default_factory=_now)
+
+
 class MemoryEntry(SQLModel, table=True):
     __tablename__ = "memory_entries"
 
@@ -269,6 +289,18 @@ class CampaignRun(SQLModel, table=True):
     summary_json: str = "{}"
     artifacts_json: str = "[]"
     created_at: datetime = Field(default_factory=_now)
+
+
+class TdmLease(SQLModel, table=True):
+    __tablename__ = "tdm_leases"
+
+    id: str = Field(primary_key=True)  # resource key (for example: env:local-sandbox)
+    resource_key: str = Field(index=True, unique=True)
+    lease_owner: Optional[str] = Field(default=None, index=True)
+    lease_expires_at: Optional[datetime] = Field(default=None, index=True)
+    last_cleanup_status: str = Field(default="unknown", index=True)  # unknown | cleaned | failed
+    last_run_id: Optional[str] = Field(default=None, index=True)
+    updated_at: datetime = Field(default_factory=_now)
 
 
 class ExecutionPlanRow(SQLModel, table=True):

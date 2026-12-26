@@ -5,6 +5,7 @@ export type NavTab =
   | "requirements"
   | "testdata"
   | "wizard"
+  | "defects"
   | "nfr"
   | "campaigns"
   | "traceability"
@@ -17,6 +18,7 @@ export type V2NavTab =
   | "requirements"
   | "test-design"
   | "test-data"
+  | "defects"
   | "run-center"
   | "live-monitor"
   | "results"
@@ -296,12 +298,51 @@ export type PipelineResult = {
 
 export type TraceabilityData = {
   counts?: Record<string, number>;
-  requirements?: Array<{ id: string; jira_key: string; title: string; status: string; invest_score: number }>;
+  requirements?: Array<{ id: string; jira_key: string; title: string; status: string; invest_score: number; sprint_name?: string | null }>;
   test_plans?: Array<{ id: string; markdown_path: string; status: string }>;
-  tests?: Array<{ id: string; title: string; test_type: string; file_path: string; status: string }>;
+  tests?: Array<{ id: string; requirement_id?: string; title: string; test_type: string; file_path: string; status: string }>;
   runs?: Array<{ id: string; test_id: string; passed_count: number; total_runs: number; artifact_dir: string }>;
-  defects?: Array<{ id: string; cluster_signature: string; approval_status: string; evidence_bundle_path: string }>;
+  defects?: Array<{
+    id: string;
+    run_id?: string;
+    idempotency_key?: string;
+    cluster_signature: string;
+    approval_status: string;
+    evidence_bundle_path: string;
+  }>;
   synced_bugs?: Record<string, { summary: string; classification: string }>;
+};
+
+export type DefectDraftItem = {
+  id: string;
+  jira_key: string;
+  summary: string;
+  description: string;
+  expected_behavior: string;
+  actual_behavior: string;
+  evidence_paths: string[];
+  classification: string;
+  status: "draft" | "queued" | "logged" | "failed" | string;
+  external_bug_key?: string | null;
+  last_error?: string | null;
+  updated_at: string;
+};
+
+export type DefectLoggedItem = {
+  id: string;
+  jira_key: string;
+  summary: string;
+  classification: string;
+  status: string;
+  external_bug_key?: string | null;
+  evidence_paths: string[];
+};
+
+export type DefectQueueItem = {
+  idempotency_key: string;
+  status: string;
+  attempts: number;
+  last_error?: string | null;
 };
 
 export type CodeGraphNode = {

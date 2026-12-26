@@ -206,7 +206,10 @@ def get_traceability_graph(engine: Engine) -> dict[str, Any]:
     with Session(engine) as session:
         reqs = [r.model_dump() for r in session.exec(select(Requirement)).all()]
         plans = [p.model_dump() for p in session.exec(select(TestPlan)).all()]
-        specs = [s.model_dump() for s in session.exec(select(SpecAndCode)).all()]
+        specs = [
+            s.model_dump()
+            for s in session.exec(select(SpecAndCode).where(SpecAndCode.source_type != "openapi_baseline")).all()
+        ]
         tests = [t.model_dump() for t in session.exec(select(TestCase)).all()]
         runs = [r.model_dump() for r in session.exec(select(TestRun)).all()]
         defects = [d.model_dump() for d in session.exec(select(Defect)).all()]

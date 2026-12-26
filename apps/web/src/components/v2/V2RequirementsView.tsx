@@ -133,6 +133,8 @@ export function V2RequirementsView({
             {filtered.map((iss) => {
               const p = reqByKey.get(iss.key);
               const hasGap = (iss.acceptance_criteria?.length || 0) === 0 || p?.status === "needs_po_clarification";
+              const statusLabel = hasGap ? "spec gap" : (p?.status || iss.status || "active");
+              const statusTone = hasGap ? "red" : (statusLabel === "active" || statusLabel === "ready_for_qa" ? "green" : statusLabel === "superseded" || statusLabel === "removed" ? "orange" : "blue");
               return (
                 <li key={iss.key} style={{ padding: 0 }}>
                   <button
@@ -156,8 +158,8 @@ export function V2RequirementsView({
                       <strong>{iss.key}</strong> {iss.summary.slice(0, 28)}
                       <div className="v2-muted">{iss.sprint_name || "Backlog"} • {iss.assignee || "Unassigned"}</div>
                     </span>
-                    <span className={`v2-status ${hasGap ? "red" : p ? "green" : "blue"}`}>
-                      {hasGap ? "spec gap" : p ? "ready" : iss.status}
+                    <span className={`v2-status ${statusTone}`}>
+                      {statusLabel}
                     </span>
                   </button>
                 </li>

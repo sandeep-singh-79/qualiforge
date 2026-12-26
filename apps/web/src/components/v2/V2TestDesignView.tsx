@@ -1,23 +1,33 @@
 "use client";
 import React, { useState } from "react";
-import { PipelineResult, TraceabilityData } from "../types";
+import { JiraIssue, PipelineResult, SprintInfo, TraceabilityData } from "../types";
 
 export function V2TestDesignView({
   pipelineResult,
   traceability,
+  issues,
+  sprints,
   onOpenRunCenter,
 }: {
   pipelineResult: PipelineResult | null;
   traceability: TraceabilityData;
+  issues: JiraIssue[];
+  sprints: SprintInfo[];
   onOpenRunCenter: () => void;
 }) {
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [storyFilter, setStoryFilter] = useState<string>("all");
+  const [sprintFilter, setSprintFilter] = useState<string>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [modal, setModal] = useState<"none" | "generate" | "approve" | "schema">("none");
 
   const riskItems = pipelineResult?.risk_plan?.items || [];
   const proposals = pipelineResult?.proposals || [];
   const manualCases = pipelineResult?.manual_cases || [];
   const persistedTests = traceability.tests || [];
+  const reqById = new Map((traceability.requirements || []).map((r) => [r.id, r]));
+  const issueByKey = new Map(issues.map((i) => [i.key, i]));
 
   const allCases = [
     ...proposals.map((p) => ({
@@ -25,6 +35,8 @@ export function V2TestDesignView({
       title: p.title,
       type: p.test_type.toUpperCase(),
       priority: p.priority,
+      storyKey: pipelineResult?.jira_key || "unknown",
+      sprintName: issueByKey.get(pipelineResult?.jira_key || "")?.sprint_name || "Unmapped",
       status: "ready",
       schemaOk: Boolean(p.target_file_path && p.code_diff),
     })),
@@ -33,6 +45,8 @@ export function V2TestDesignView({
       title: m.title,
       type: "MANUAL",
       priority: m.priority,
+      storyKey: pipelineResult?.jira_key || "unknown",
+      sprintName: issueByKey.get(pipelineResult?.jira_key || "")?.sprint_name || "Unmapped",
       status: "draft",
       schemaOk: m.steps.length > 0,
     })),
@@ -42,11 +56,23 @@ export function V2TestDesignView({
           title: t.title,
           type: t.test_type.toUpperCase(),
           priority: "P1",
+          storyKey: reqById.get(t.requirement_id || "")?.jira_key || "unknown",
+          sprintName: reqById.get(t.requirement_id || "")?.sprint_name || "Unmapped",
           status: t.status,
           schemaOk: true,
         }))
       : []),
-  ].filter((c) => priorityFilter === "all" || c.priority === priorityFilter);
+  ].filter((c) => {
+    if (priorityFilter !== "all" && c.priority !== priorityFilter) return false;
+    if (storyFilter !== "all" && c.storyKey !== storyFilter) return false;
+    if (sprintFilter !== "all" && c.sprintName !== sprintFilter) return false;
+    return true;
+  });
+  const totalPages = Math.max(1, Math.ceil(allCases.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+  const end = Math.min(start + pageSize, allCases.length);
+  const visibleCases = allCases.slice(start, end);
 
   const highRiskUncovered = riskItems.filter((r) => r.risk_tier === "P0" && proposals.every((p) => p.ac_id !== r.ac_id)).length;
 
@@ -98,31 +124,79 @@ export function V2TestDesignView({
         <div className="v2-card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
             <h3 className="v2-section-title" style={{ margin: 0 }}>Test Case Table</h3>
-            <select aria-label="Filter Test Priority" className="v2-input" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
-              <option value="all">All Priorities</option>
-              <option value="P0">P0</option>
-              <option value="P1">P1</option>
-              <option value="P2">P2</option>
-            </select>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <select
+                aria-label="Rows per page"
+                className="v2-input"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+              >
+                <option value={12}>12 rows</option>
+                <option value={25}>25 rows</option>
+                <option value={50}>50 rows</option>
+              </select>
+              <select
+                aria-label="Filter Test Priority"
+                className="v2-input"
+                value={priorityFilter}
+                onChange={(e) => {
+                  setPriorityFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="all">All Priorities</option>
+                <option value="P0">P0</option>
+                <option value="P1">P1</option>
+                <option value="P2">P2</option>
+              </select>
+              <select aria-label="Filter Story" className="v2-input" value={storyFilter} onChange={(e) => { setStoryFilter(e.target.value); setPage(1); }}>
+                <option value="all">All Stories</option>
+                {issues.map((iss) => <option key={iss.key} value={iss.key}>{iss.key}</option>)}
+              </select>
+              <select aria-label="Filter Sprint" className="v2-input" value={sprintFilter} onChange={(e) => { setSprintFilter(e.target.value); setPage(1); }}>
+                <option value="all">All Sprints</option>
+                {sprints.map((sp) => <option key={sp.id} value={sp.name}>{sp.name}</option>)}
+                <option value="Unmapped">Unmapped</option>
+              </select>
+            </div>
           </div>
           {allCases.length === 0 ? (
             <p className="v2-muted">No test cases drafted yet.</p>
           ) : (
-            <table className="v2-table">
-              <thead>
-                <tr><th>ID</th><th>Title</th><th>Type</th><th>Status</th></tr>
-              </thead>
-              <tbody>
-                {allCases.slice(0, 12).map((c) => (
-                  <tr key={c.id}>
-                    <td><strong>{c.id}</strong></td>
-                    <td>{c.title}</td>
-                    <td>{c.type}</td>
-                    <td><span className={`v2-status ${c.status === "ready" ? "green" : "orange"}`}>{c.status}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <table className="v2-table">
+                <thead>
+                  <tr><th>ID</th><th>Story</th><th>Sprint</th><th>Title</th><th>Type</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {visibleCases.map((c) => (
+                    <tr key={c.id}>
+                      <td><strong>{c.id}</strong></td>
+                      <td>{c.storyKey}</td>
+                      <td>{c.sprintName}</td>
+                      <td>{c.title}</td>
+                      <td>{c.type}</td>
+                      <td><span className={`v2-status ${c.status === "ready" ? "green" : "orange"}`}>{c.status}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="v2-actions" style={{ justifyContent: "space-between", marginTop: 10 }}>
+                <span className="v2-muted">Showing {start + 1}-{end} of {allCases.length}</span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button type="button" className="v2-btn sm" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    Prev
+                  </button>
+                  <span className="v2-chip">Page {safePage}/{totalPages}</span>
+                  <button type="button" className="v2-btn sm" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                    Next
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
       </div>

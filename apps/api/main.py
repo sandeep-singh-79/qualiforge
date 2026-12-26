@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -24,6 +25,7 @@ from packages.agents.campaign_runner import (
     serialize_campaign_definition,
     serialize_campaign_run,
 )
+from packages.agents.shadow_replay import classify_shadow_replay
 from packages.agents.chatops import parse_chatops_command
 from packages.agents.closed_loop import analyze_escaped_defect, detect_spec_drift
 from packages.agents.graph import build_pipeline_graph
@@ -60,7 +62,8 @@ from packages.core.environments import (
     set_default_environment,
     upsert_environment,
 )
-from packages.core.models import CampaignDefinition, CampaignRun, Requirement
+from packages.core.models import CampaignDefinition, CampaignRun, DefectDraftItem, Requirement
+from packages.core.openapi_diff import run_openapi_breaking_gate
 from packages.core.outbox import build_idempotency_key, enqueue_sync, flush_outbox, replay_dead_letter_outbox
 from packages.core.planning_memory import (
     REJECTION_TAGS,
@@ -76,6 +79,8 @@ from packages.core.planning_memory import (
 from packages.runners.explorer import discover_target_profile
 from packages.core.retention import enforce_artifact_retention
 from packages.core.tdm import generate_fixtures_for_story, get_auth_persona_pool, reset_tdm_target
+from packages.core.tdm_leases import checkout_tdm_lease, list_tdm_leases, release_tdm_lease
+from packages.core.preflight import run_preflight_canary
 from packages.core.rbac import require_permission
 from packages.core.safety import (
     TargetNotAllowedError,
@@ -141,6 +146,22 @@ class DefectDecisionRequest(BaseModel):
     rejection_tag: str | None = None
     expected_version: int | None = None
     actor_id: str = "local-user"
+
+
+class DefectDraftUpsertRequest(BaseModel):
+    id: str | None = None
+    jira_key: str
+    summary: str
+    description: str = ""
+    expected_behavior: str = ""
+    actual_behavior: str = ""
+    evidence_paths: list[str] = Field(default_factory=list)
+    classification: str = "product_bug"
+    actor_id: str = "ui-user"
+
+
+class DefectDraftLogRequest(BaseModel):
+    actor_id: str = "ui-user"
 
 
 class NfrRunRequest(BaseModel):
@@ -645,13 +666,26 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             return parse_openapi_spec(payload["raw_spec"]).model_dump()
         raise HTTPException(status_code=400, detail="Provide spec_url or raw_spec")
 
+    @api.get("/api/specs/openapi/diff-gate")
+    async def openapi_diff_gate(env_name: str = "local-sandbox") -> dict:
+        env = get_environment(engine, env_name)
+        if env is None:
+            raise HTTPException(status_code=404, detail=f"Environment '{env_name}' not found")
+        return await run_openapi_breaking_gate(
+            engine,
+            env_name=env.name,
+            target_url=env.base_url,
+            fallback_app=sandbox_app,
+        )
+
     @api.post("/api/pipeline/run")
     async def run_pipeline(req: RunRequest, actor_role: str = Depends(require_permission("run_pipeline"))) -> dict:
         if req.mode not in {"hitl", "autonomous"}:
             raise HTTPException(status_code=400, detail="Invalid mode. Use 'hitl' or 'autonomous'.")
         if req.mode == "autonomous" and actor_role not in {"release_lead", "admin"}:
             raise HTTPException(status_code=403, detail="Autonomous mode requires release_lead or admin role.")
-        env_health_path: str | None = None
+        resolved_auth_persona = "standard_user"
+        resolved_health_path = "/health"
         if req.env_name:
             env = get_environment(engine, req.env_name)
             if env is None:
@@ -663,8 +697,9 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 )
             resolved_env_name = env.name
             resolved_target_url = env.base_url
-            if env.health_path and env.health_path != "/health":
-                env_health_path = env.health_path
+            if env.health_path:
+                resolved_health_path = env.health_path
+            resolved_auth_persona = env.auth_persona
             resolved_flags = dict(env.feature_flags)
             resolved_is_prod = bool(env.is_prod)
         elif req.target_url:
@@ -677,6 +712,8 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             default_env = next((e for e in envs if e.is_default), envs[0])
             resolved_env_name = default_env.name
             resolved_target_url = default_env.base_url
+            resolved_auth_persona = default_env.auth_persona
+            resolved_health_path = default_env.health_path or "/health"
             resolved_flags = dict(default_env.feature_flags)
             resolved_is_prod = bool(default_env.is_prod)
 
@@ -686,6 +723,105 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
 
         run_id = f"run-{uuid4().hex[:8]}"
+        preflight = await run_preflight_canary(
+            target_url=resolved_target_url,
+            env_name=resolved_env_name,
+            health_path=resolved_health_path,
+            auth_persona=resolved_auth_persona,
+            fallback_app=sandbox_app,
+        )
+        if preflight["status"] != "ok":
+            if (
+                preflight.get("reason_code") == "HEALTH_CHECK_UNREACHABLE"
+                and req.target_url
+                and not req.env_name
+            ):
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Target unreachable ({resolved_target_url}): {preflight['health'].get('error', preflight['reason'])}",
+                )
+            blocked = {
+                "run_id": run_id,
+                "jira_key": req.jira_key,
+                "status": "ENV_BLOCKED",
+                "env_name": resolved_env_name,
+                "target_url": resolved_target_url,
+                "feature_flags": resolved_flags,
+                "reason": preflight["reason"],
+                "preflight": preflight,
+                "defect_drafts": [],
+                "execution_results": [],
+            }
+            run_store[run_id] = blocked
+            upsert_execution_plan(
+                engine,
+                run_id,
+                req.jira_key,
+                phase="blocked",
+                goal=f"Run pipeline for {req.jira_key} on {resolved_env_name}",
+                assumptions=[f"target_url={resolved_target_url}", f"mode={req.mode}"],
+                open_questions=[],
+                steps=[{"step_id": "preflight", "title": "Environment/auth preflight", "state": "blocked"}],
+                decisions=[{"type": "preflight", "result": preflight}],
+                status="ENV_BLOCKED",
+            )
+            log_decision(
+                engine,
+                run_id=run_id,
+                jira_key=req.jira_key,
+                commit_sha="local",
+                category="pipeline_status",
+                decision="ENV_BLOCKED",
+                rationale=preflight["reason"],
+                owner="system",
+            )
+            return blocked
+
+        openapi_gate = await run_openapi_breaking_gate(
+            engine,
+            env_name=resolved_env_name,
+            target_url=resolved_target_url,
+            fallback_app=sandbox_app,
+        )
+        if openapi_gate["status"] == "blocked":
+            blocked = {
+                "run_id": run_id,
+                "jira_key": req.jira_key,
+                "status": "ENV_BLOCKED",
+                "env_name": resolved_env_name,
+                "target_url": resolved_target_url,
+                "feature_flags": resolved_flags,
+                "reason": openapi_gate["reason"],
+                "preflight": preflight,
+                "openapi_gate": openapi_gate,
+                "defect_drafts": [],
+                "execution_results": [],
+            }
+            run_store[run_id] = blocked
+            upsert_execution_plan(
+                engine,
+                run_id,
+                req.jira_key,
+                phase="blocked",
+                goal=f"Run pipeline for {req.jira_key} on {resolved_env_name}",
+                assumptions=[f"target_url={resolved_target_url}", f"mode={req.mode}"],
+                open_questions=[],
+                steps=[{"step_id": "openapi_gate", "title": "Breaking contract gate", "state": "blocked"}],
+                decisions=[{"type": "openapi_gate", "result": openapi_gate}],
+                status="ENV_BLOCKED",
+            )
+            log_decision(
+                engine,
+                run_id=run_id,
+                jira_key=req.jira_key,
+                commit_sha="local",
+                category="pipeline_status",
+                decision="ENV_BLOCKED",
+                rationale=openapi_gate["reason"],
+                owner="system",
+            )
+            return blocked
+
         plan_seed = plan_seed_from_plan_md(base / "PLAN.md", phase_hint="risk test plan")
         upsert_execution_plan(
             engine,
@@ -742,6 +878,8 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         finally:
             await graph.checkpointer.conn.close()
 
+        out["preflight"] = preflight
+        out["openapi_gate"] = openapi_gate
         run_store[run_id] = out
         persist_pipeline_traceability(engine, out)
         compact_exec = out.get("compact_execution_summary") or []
@@ -1010,6 +1148,208 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 )
                 return {**heal, "current_version": new_ver}
         raise HTTPException(status_code=404, detail="SelfHealProposal not found")
+
+    @api.get("/api/defects", dependencies=[Depends(require_permission("read"))])
+    def list_defects(jira_key: str | None = None) -> dict:
+        from sqlmodel import Session, select
+        from packages.core.models import Defect, Requirement, SyncOutbox, TestCase, TestRun
+
+        with Session(engine) as session:
+            drafts_q = select(DefectDraftItem).order_by(DefectDraftItem.updated_at.desc())
+            if jira_key:
+                drafts_q = drafts_q.where(DefectDraftItem.jira_key == jira_key)
+            drafts = session.exec(drafts_q).all()
+
+            req_by_id = {r.id: r for r in session.exec(select(Requirement)).all()}
+            test_by_id = {t.id: t for t in session.exec(select(TestCase)).all()}
+            run_by_id = {r.id: r for r in session.exec(select(TestRun)).all()}
+            logged_rows = session.exec(select(Defect).order_by(Defect.id)).all()
+
+            logged: list[dict[str, Any]] = []
+            for row in logged_rows:
+                tr = run_by_id.get(row.run_id)
+                tc = test_by_id.get(tr.test_id) if tr else None
+                req = req_by_id.get(tc.requirement_id) if tc else None
+                if jira_key and (req is None or req.jira_key != jira_key):
+                    continue
+                payload: dict[str, Any] = {}
+                if row.jira_draft_json:
+                    try:
+                        payload = json.loads(row.jira_draft_json)
+                    except json.JSONDecodeError:
+                        payload = {}
+                logged.append(
+                    {
+                        "id": row.id,
+                        "jira_key": req.jira_key if req else "",
+                        "summary": payload.get("summary", row.cluster_signature),
+                        "classification": row.classification,
+                        "status": row.approval_status,
+                        "external_bug_key": payload.get("external_bug_key"),
+                        "evidence_paths": [p for p in (row.evidence_bundle_path or "").split(",") if p],
+                    }
+                )
+
+            outbox_q = select(SyncOutbox).where(
+                SyncOutbox.target_system == "jira",
+                SyncOutbox.operation == "create_defect",
+                SyncOutbox.status.in_(["pending", "failed", "dead_letter"]),  # type: ignore[attr-defined]
+            )
+            queued = [
+                {
+                    "idempotency_key": o.idempotency_key,
+                    "status": o.status,
+                    "attempts": o.attempts,
+                    "last_error": o.last_error,
+                }
+                for o in session.exec(outbox_q).all()
+            ]
+
+        return {
+            "drafts": [
+                {
+                    "id": d.id,
+                    "jira_key": d.jira_key,
+                    "summary": d.summary,
+                    "description": d.description,
+                    "expected_behavior": d.expected_behavior,
+                    "actual_behavior": d.actual_behavior,
+                    "evidence_paths": json.loads(d.evidence_json or "[]"),
+                    "classification": d.classification,
+                    "status": d.status,
+                    "external_bug_key": d.external_bug_key,
+                    "last_error": d.last_error,
+                    "updated_at": d.updated_at.isoformat(),
+                }
+                for d in drafts
+            ],
+            "logged": logged,
+            "queued": queued,
+        }
+
+    @api.post("/api/defects/drafts", dependencies=[Depends(require_permission("steer"))])
+    def upsert_defect_draft(req: DefectDraftUpsertRequest) -> dict:
+        from sqlmodel import Session
+
+        now = datetime.now(timezone.utc)
+        with Session(engine) as session:
+            row = session.get(DefectDraftItem, req.id) if req.id else None
+            if row is None:
+                row = DefectDraftItem(
+                    jira_key=req.jira_key.strip(),
+                    summary=req.summary.strip(),
+                    description=req.description.strip(),
+                    expected_behavior=req.expected_behavior.strip(),
+                    actual_behavior=req.actual_behavior.strip(),
+                    evidence_json=json.dumps(req.evidence_paths),
+                    classification=req.classification.strip() or "product_bug",
+                    created_by=req.actor_id,
+                    status="draft",
+                )
+                session.add(row)
+            else:
+                row.jira_key = req.jira_key.strip()
+                row.summary = req.summary.strip()
+                row.description = req.description.strip()
+                row.expected_behavior = req.expected_behavior.strip()
+                row.actual_behavior = req.actual_behavior.strip()
+                row.evidence_json = json.dumps(req.evidence_paths)
+                row.classification = req.classification.strip() or row.classification
+                if row.status == "failed":
+                    row.status = "draft"
+                    row.last_error = None
+                row.updated_at = now
+                session.add(row)
+            session.commit()
+            session.refresh(row)
+        return {"id": row.id, "jira_key": row.jira_key, "status": row.status, "updated_at": row.updated_at.isoformat()}
+
+    @api.post("/api/defects/drafts/{draft_id}/log", dependencies=[Depends(require_permission("approve_defect"))])
+    async def log_defect_draft(draft_id: str, req: DefectDraftLogRequest) -> dict:
+        from sqlmodel import Session, select
+        from packages.core.models import SyncOutbox
+
+        draft_payload: dict[str, Any] | None = None
+        idempotency_key = ""
+        with Session(engine) as session:
+            row = session.get(DefectDraftItem, draft_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="Defect draft not found")
+            if row.status == "logged" and row.external_bug_key:
+                return {"id": row.id, "status": row.status, "external_bug_key": row.external_bug_key, "queued": False}
+            idempotency_key = row.idempotency_key or build_idempotency_key(
+                "jira",
+                "create_defect",
+                row.id,
+                {
+                    "jira_key": row.jira_key,
+                    "summary": row.summary,
+                    "expected": row.expected_behavior,
+                    "actual": row.actual_behavior,
+                    "classification": row.classification,
+                },
+            )
+            row.idempotency_key = idempotency_key
+            row.status = "queued"
+            row.last_error = None
+            row.updated_at = datetime.now(timezone.utc)
+            session.add(row)
+            session.commit()
+            draft_payload = {
+                "classification": row.classification,
+                "summary": row.summary,
+                "description": row.description,
+                "expected_behavior": row.expected_behavior,
+                "actual_behavior": row.actual_behavior,
+                "evidence_paths": json.loads(row.evidence_json or "[]"),
+            }
+
+        if draft_payload is None:
+            raise HTTPException(status_code=500, detail="Unable to prepare defect draft payload")
+        payload = DefectDraft(
+            idempotency_key=idempotency_key,
+            cluster_signature=f"manual:{draft_id}",
+            classification=draft_payload["classification"] if draft_payload["classification"] in {"product_bug", "flake", "env_issue"} else "product_bug",
+            summary=draft_payload["summary"],
+            repro_steps=[line.strip() for line in str(draft_payload["description"]).splitlines() if line.strip()],
+            expected_behavior=draft_payload["expected_behavior"] or "Expected behavior not provided.",
+            actual_behavior=draft_payload["actual_behavior"] or "Actual behavior not provided.",
+            evidence_paths=draft_payload["evidence_paths"],
+        ).model_dump()
+        enqueue_sync(engine, idempotency_key, "jira", "create_defect", payload, semantic_key=f"manual-defect:{draft_id}")
+
+        async def _send_create_defect(outbox_row: Any) -> str:
+            return await jira.create_defect(DefectDraft.model_validate_json(outbox_row.payload_json))
+
+        results = await flush_outbox(engine, _send_create_defect, operation="create_defect", idempotency_key=idempotency_key)
+        result = results[0] if results else {"status": "pending"}
+
+        with Session(engine) as session:
+            row = session.get(DefectDraftItem, draft_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="Defect draft not found")
+            if result.get("status") == "sent":
+                row.status = "logged"
+                row.external_bug_key = str(result.get("external_id") or "")
+                row.last_error = None
+            else:
+                outbox_row = session.exec(select(SyncOutbox).where(SyncOutbox.idempotency_key == idempotency_key)).first()
+                row.status = "queued"
+                row.last_error = outbox_row.last_error if outbox_row else str(result.get("error", "Connector unavailable"))
+            row.updated_at = datetime.now(timezone.utc)
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            queued_row = session.exec(select(SyncOutbox).where(SyncOutbox.idempotency_key == idempotency_key)).first()
+
+        return {
+            "id": row.id,
+            "status": row.status,
+            "external_bug_key": row.external_bug_key,
+            "queued": row.status != "logged",
+            "warning": row.last_error if row.status != "logged" else "",
+            "queue_status": queued_row.status if queued_row else "unknown",
+        }
 
     @api.get("/api/traceability")
     def get_traceability() -> dict:
@@ -1813,17 +2153,153 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         except TargetNotAllowedError as exc:
             raise HTTPException(status_code=403 if resolved_is_prod else 400, detail=str(exc)) from exc
         body = req or {}
-        return await run_campaign(
-            engine=engine,
-            jira=jira,
-            tm=tm,
-            target_app=sandbox_app,
-            campaign=camp,
+        preflight = await run_preflight_canary(
             target_url=target_url,
-            artifact_root=base / "artifacts",
-            source=str(body.get("source", "ui_manual")),
-            idempotency_key=body.get("idempotency_key"),
+            env_name=env.name,
+            health_path=env.health_path or "/health",
+            auth_persona=env.auth_persona,
+            fallback_app=sandbox_app,
         )
+        openapi_gate = await run_openapi_breaking_gate(
+            engine,
+            env_name=env.name,
+            target_url=target_url,
+            fallback_app=sandbox_app,
+        )
+
+        def _save_blocked_or_shadow_run(summary: dict[str, Any], verdict: str = "no-go") -> dict:
+            row = CampaignRun(
+                id=f"camp-{uuid4().hex[:8]}",
+                campaign_id=camp.id,
+                source=str(body.get("source", "ui_manual")),
+                idempotency_key=str(body.get("idempotency_key") or f"campaign:{camp.id}:{uuid4().hex[:8]}"),
+                status="completed",
+                verdict=verdict,
+                summary_json=json.dumps(summary),
+                artifacts_json=json.dumps([]),
+            )
+            with Session(engine) as session:
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+            return serialize_campaign_run(row)
+
+        if preflight["status"] != "ok":
+            return _save_blocked_or_shadow_run(
+                {
+                    "gate_status": "ENV_BLOCKED",
+                    "reason": preflight["reason"],
+                    "preflight": preflight,
+                    "total_tests": 0,
+                    "passed_tests": 0,
+                    "failed_tests": 0,
+                    "flaky_tests": 0,
+                    "pass_rate_pct": 0.0,
+                }
+            )
+        if openapi_gate["status"] == "blocked":
+            return _save_blocked_or_shadow_run(
+                {
+                    "gate_status": "ENV_BLOCKED",
+                    "reason": openapi_gate["reason"],
+                    "openapi_gate": openapi_gate,
+                    "total_tests": 0,
+                    "passed_tests": 0,
+                    "failed_tests": 0,
+                    "flaky_tests": 0,
+                    "pass_rate_pct": 0.0,
+                }
+            )
+
+        mode = str(body.get("mode", "execute")).strip().lower()
+        if mode == "shadow":
+            shadow_requests = body.get("shadow_requests")
+            if shadow_requests is None:
+                shadow_requests = []
+            if not isinstance(shadow_requests, list):
+                raise HTTPException(status_code=400, detail="shadow_requests must be a list when mode='shadow'.")
+            for idx, item in enumerate(shadow_requests):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"shadow_requests[{idx}] must be an object.")
+                for numeric_key in ("expected_status", "observed_status"):
+                    if numeric_key in item and item[numeric_key] is not None:
+                        try:
+                            int(item[numeric_key])
+                        except (TypeError, ValueError) as exc:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"shadow_requests[{idx}].{numeric_key} must be an integer.",
+                            ) from exc
+                if "dom_diff_pct" in item and item["dom_diff_pct"] is not None:
+                    try:
+                        float(item["dom_diff_pct"])
+                    except (TypeError, ValueError) as exc:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"shadow_requests[{idx}].dom_diff_pct must be numeric.",
+                        ) from exc
+            validated_shadow_requests = [item for item in shadow_requests if isinstance(item, dict)]
+            shadow = classify_shadow_replay(validated_shadow_requests)
+            failed_requests = len({int(diff.get("index", -1)) for diff in shadow["diffs"] if int(diff.get("index", -1)) >= 0})
+            return _save_blocked_or_shadow_run(
+                {
+                    "gate_status": shadow["classification"],
+                    "shadow": shadow,
+                    "preflight": preflight,
+                    "openapi_gate": openapi_gate,
+                    "total_tests": len(validated_shadow_requests),
+                    "passed_tests": len(validated_shadow_requests) - failed_requests,
+                    "failed_tests": failed_requests,
+                    "flaky_tests": 0,
+                    "pass_rate_pct": round(((len(validated_shadow_requests) - failed_requests) / len(validated_shadow_requests)) * 100.0, 1)
+                    if validated_shadow_requests
+                    else 100.0,
+                },
+                verdict="conditional" if shadow["diff_count"] else "go",
+            )
+
+        lease_owner = f"camp-run:{campaign_id}:{uuid4().hex[:6]}"
+        lease_key = f"env:{env.name}"
+        lease = checkout_tdm_lease(engine, lease_key, lease_owner, ttl_seconds=900)
+        if not lease["acquired"]:
+            return _save_blocked_or_shadow_run(
+                {
+                    "gate_status": "ENV_BLOCKED",
+                    "reason": f"TDM lease busy for {lease_key}",
+                    "tdm_lease": lease,
+                    "total_tests": 0,
+                    "passed_tests": 0,
+                    "failed_tests": 0,
+                    "flaky_tests": 0,
+                    "pass_rate_pct": 0.0,
+                }
+            )
+        try:
+            run = await run_campaign(
+                engine=engine,
+                jira=jira,
+                tm=tm,
+                target_app=sandbox_app,
+                campaign=camp,
+                target_url=target_url,
+                artifact_root=base / "artifacts",
+                source=str(body.get("source", "ui_manual")),
+                idempotency_key=body.get("idempotency_key"),
+            )
+            return run
+        finally:
+            release_tdm_lease(engine, lease_key, lease_owner, cleanup_status="cleaned")
+
+    @api.get("/api/tdm/leases", dependencies=[Depends(require_permission("read"))])
+    def get_tdm_leases() -> dict:
+        return {"leases": list_tdm_leases(engine)}
+
+    @api.post("/api/tdm/leases/{resource_key}/release", dependencies=[Depends(require_permission("manage_admin"))])
+    def force_release_tdm_lease(resource_key: str, req: dict | None = None) -> dict:
+        body = req or {}
+        owner = str(body.get("owner_run_id", "manual-release")).strip() or "manual-release"
+        cleanup_status = str(body.get("cleanup_status", "cleaned")).strip() or "cleaned"
+        return release_tdm_lease(engine, resource_key, owner, cleanup_status=cleanup_status, force=True)
 
     @api.get("/api/campaigns/{campaign_id}/runs")
     def list_campaign_runs(campaign_id: str) -> list[dict]:

@@ -18,6 +18,7 @@ npm --prefix apps/web run dev
 Open `http://localhost:3000` in your browser.
 
 For a click-by-click walkthrough of all 9 UI workspaces, see the **[Step-by-Step Usage Guide](docs/USAGE_GUIDE.md)**.
+For rollout/rollback of the latest v2 usability parity changes, see **[V2 Usability Release Runbook](docs/V2_USABILITY_RELEASE_RUNBOOK.md)**.
 
 ### 3. Verification Commands
 ```bash
@@ -80,6 +81,8 @@ Expected status: `200`.
 - **`GET /api/sprints`** — Lists sprints from Jira (`MockJiraAdapter` seeds `Sprint 24` active, `Sprint 25` future, and `Backlog`; `LiveJiraAdapter` discovers the Jira sprint custom field via `/rest/api/3/field`).
 - **`GET /api/sprints/{sprint_id}/readiness`** — Computes sprint-level readiness (`verified`, `blocked`, `uncovered`, `unexecuted`, `missing_testability`) without altering release gates.
 - **`POST /api/campaigns`** — Supports `sprint_id`, `sprint_name`, `campaign_owner`, `risk_scope` (`P0-only | P0+P1 | full`), and story-level assignee visibility.
+- **`POST /api/campaigns/{id}/run`** — Adds Sprint 8 guardrails: pre-flight canary, OpenAPI breaking-change gate, write-blocked shadow mode (`mode=shadow`), and shared-staging TDM lease checkout/release.
+- **`GET /api/tdm/leases` / `POST /api/tdm/leases/{resource_key}/release`** — Inspect and force-release TDM leases for shared environments.
 
 ### Decision-Focused Dashboard (`GET /api/dashboard?version=v1.0&window=all`)
 - **`window` (`all` | `24h` | `7d`):** Filters **Recent Activity** and time-dependent **Quality Metrics** while keeping **Regression Campaigns**, **Release Health**, and **Environment** unfiltered.
@@ -88,8 +91,15 @@ Expected status: `200`.
 
 ### Safety, Reliability & Guardrails
 - **Blast-Radius Guardrails:** Environments with `is_prod=True` fail closed (`HTTP 403`) on `/api/pipeline/run`, `/api/nfr/run`, `/api/nfr/ux-deep`, and `/api/campaigns/{id}/run`. Non-allowlisted targets are rejected with `HTTP 400`.
+- **Fail-Fast Reliability Gates:** Pipeline/campaign execution returns explicit `ENV_BLOCKED` when environment/auth preflight fails or OpenAPI breaking diffs are detected against baseline (`GET /api/specs/openapi/diff-gate`).
 - **Durable Outbox & Idempotency:** `flush_outbox` uses atomic `pending/failed -> processing` claiming with `processing_started_at` stale-lease recovery (`300s` default) and `POST /api/admin/outbox/replay` (`manage_admin`). `ConnectorIdempotency` persists `(provider, idempotency_key) -> external_id` in SQLite.
 - **LLM Failover:** `LLMRouter.invoke_skill_prompt` fails over across `fallback_models` on HTTP `429`/`5xx`/network errors and records `fallback_used` and `latency_ms`.
+
+### Sprint 8 Validation Commands
+- Backend integration/guardrail suite:
+  - `.venv/bin/pytest -q tests/test_sprint8_guardrails.py tests/test_p1_18a_slice1.py tests/test_p1_18a_slice2.py tests/test_phase3b_sprint2.py tests/test_phase4a_sprint3.py tests/test_p3_planning_memory.py`
+- Frontend type safety:
+  - `npm --prefix apps/web run typecheck`
 
 ---
 

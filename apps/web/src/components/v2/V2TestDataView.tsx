@@ -27,9 +27,18 @@ export function V2TestDataView({
   const [selectedKey, setSelectedKey] = useState(issues[0]?.key || "SHOP-101");
   const [selectedEnv, setSelectedEnv] = useState(environments[0]?.name || "local-sandbox");
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   const maskedCount = fixtures.filter((f) => f.pii_masked).length;
   const maskedPct = fixtures.length > 0 ? Math.round((maskedCount / fixtures.length) * 100) : 100;
+  const canGenerateFixtures = selectedKey !== "ALL";
+  const filteredFixtures = fixtures.filter((f) => selectedKey === "ALL" || f.jira_key === selectedKey);
+  const totalPages = Math.max(1, Math.ceil(filteredFixtures.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+  const end = Math.min(start + pageSize, filteredFixtures.length);
+  const visibleFixtures = filteredFixtures.slice(start, end);
 
   return (
     <>
@@ -59,7 +68,16 @@ export function V2TestDataView({
           >
             Reset Target
           </button>
-          <select aria-label="TDM Story Key" className="v2-input" value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)}>
+          <select
+            aria-label="TDM Story Key"
+            className="v2-input"
+            value={selectedKey}
+            onChange={(e) => {
+              setSelectedKey(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="ALL">All stories</option>
             {issues.map((i) => (
               <option key={i.key} value={i.key}>{i.key}</option>
             ))}
@@ -67,8 +85,9 @@ export function V2TestDataView({
           <button
             type="button"
             className="v2-btn primary"
-            disabled={busy || loading}
+            disabled={busy || loading || !canGenerateFixtures}
             onClick={async () => {
+              if (!canGenerateFixtures) return;
               setBusy(true);
               try {
                 await onGenerateFixtures(selectedKey);
@@ -81,6 +100,11 @@ export function V2TestDataView({
           </button>
         </div>
       </div>
+      {!canGenerateFixtures && (
+        <p className="v2-muted" style={{ marginTop: 6, marginBottom: 0 }}>
+          Select a specific story key to generate a synthetic pack.
+        </p>
+      )}
 
       {errorMsg && (
         <div className="v2-card" role="alert" style={{ marginBottom: 14, borderColor: "#fecaca", background: "#fef2f2" }}>
@@ -111,34 +135,65 @@ export function V2TestDataView({
 
       <div className="v2-grid-2">
         <div className="v2-card">
-          <h3 className="v2-section-title">Requirement &amp; Test Case Fixtures ({fixtures.length})</h3>
-          {fixtures.length === 0 ? (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <h3 className="v2-section-title" style={{ margin: 0 }}>Requirement &amp; Test Case Fixtures ({filteredFixtures.length})</h3>
+            <select
+              aria-label="Fixture rows per page"
+              className="v2-input"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+            >
+              <option value={15}>15 rows</option>
+              <option value={25}>25 rows</option>
+              <option value={50}>50 rows</option>
+            </select>
+          </div>
+          {filteredFixtures.length === 0 ? (
             <p className="v2-muted">No fixtures generated yet. Select a story and click Generate Synthetic Pack.</p>
           ) : (
-            <table className="v2-table">
-              <thead>
-                <tr>
-                  <th>Story</th>
-                  <th>Scenario</th>
-                  <th>Persona</th>
-                  <th>State</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fixtures.slice(0, 15).map((f) => (
-                  <tr key={f.fixture_id}>
-                    <td><strong>{f.jira_key}</strong></td>
-                    <td>{f.scenario}</td>
-                    <td><code>{f.persona_role}</code></td>
-                    <td>
-                      <span className={`v2-status ${f.pii_masked ? "green" : "orange"}`}>
-                        {f.pii_masked ? "pii-masked" : "raw"}
-                      </span>
-                    </td>
+            <>
+              <table className="v2-table">
+                <thead>
+                  <tr>
+                    <th>Story</th>
+                    <th>Test Case</th>
+                    <th>Scenario</th>
+                    <th>Persona</th>
+                    <th>State</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {visibleFixtures.map((f) => (
+                    <tr key={f.fixture_id}>
+                      <td><strong>{f.jira_key}</strong></td>
+                      <td>{f.test_case_id || "unmapped"}</td>
+                      <td>{f.scenario}</td>
+                      <td><code>{f.persona_role}</code></td>
+                      <td>
+                        <span className={`v2-status ${f.pii_masked ? "green" : "orange"}`}>
+                          {f.pii_masked ? "pii-masked" : "raw"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="v2-actions" style={{ justifyContent: "space-between", marginTop: 10 }}>
+                <span className="v2-muted">Showing {start + 1}-{end} of {filteredFixtures.length}</span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button type="button" className="v2-btn sm" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    Prev
+                  </button>
+                  <span className="v2-chip">Page {safePage}/{totalPages}</span>
+                  <button type="button" className="v2-btn sm" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                    Next
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
 

@@ -17,6 +17,9 @@ import {
   CampaignDefinitionItem,
   CircuitBreakers,
   DashboardData,
+  DefectDraftItem,
+  DefectLoggedItem,
+  DefectQueueItem,
   EnvironmentProfile,
   IntegrationInfo,
   JiraIssue,
@@ -50,6 +53,9 @@ export default function HomePage() {
   const [edgeCaseHint, setEdgeCaseHint] = useState("");
   const [result, setResult] = useState<PipelineResult | null>(null);
   const [traceability, setTraceability] = useState<TraceabilityData>({ runs: [], synced_bugs: {} });
+  const [defectDrafts, setDefectDrafts] = useState<DefectDraftItem[]>([]);
+  const [loggedDefects, setLoggedDefects] = useState<DefectLoggedItem[]>([]);
+  const [queuedDefects, setQueuedDefects] = useState<DefectQueueItem[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [latestTrace, setLatestTrace] = useState<SubagentRunTrace | null>(null);
   const [traceError, setTraceError] = useState("");
@@ -139,6 +145,15 @@ export default function HomePage() {
         setCampaigns(await apiRequest<CampaignDefinitionItem[]>(`${API_BASE}/api/campaigns`));
       } else if (activeTab === "traceability") {
         setTraceability(await apiRequest<TraceabilityData>(`${API_BASE}/api/traceability`));
+      } else if (activeTab === "defects") {
+        const [iss, defectData] = await Promise.all([
+          apiRequest<JiraIssue[]>(`${API_BASE}/api/jira/issues`),
+          apiRequest<{ drafts: DefectDraftItem[]; logged: DefectLoggedItem[]; queued: DefectQueueItem[] }>(`${API_BASE}/api/defects`),
+        ]);
+        setIssues(iss);
+        setDefectDrafts(defectData.drafts || []);
+        setLoggedDefects(defectData.logged || []);
+        setQueuedDefects(defectData.queued || []);
       } else if (activeTab === "release") {
         const [rel, camps] = await Promise.all([
           apiRequest<ReleaseReport>(`${API_BASE}/api/release/check?version=${encodeURIComponent(releaseVersion)}`),
@@ -253,31 +268,31 @@ export default function HomePage() {
     {
       id: "invest",
       label: "2. INVEST & Spec Health",
-      enabled: Boolean(result?.ambiguity_report),
+      enabled: true,
       badge: !result?.ambiguity_report ? "•" : investPassed ? "✓" : "!",
     },
     {
       id: "plan",
       label: "3. Risk-Based Plan",
-      enabled: Boolean(result?.risk_plan) && investPassed,
+      enabled: true,
       badge: !result ? "•" : !investPassed ? "✕" : result.risk_plan ? "✓" : "•",
     },
     {
       id: "explore",
       label: "4. Site Exploration",
-      enabled: Boolean(result?.exploration_report) && investPassed,
+      enabled: true,
       badge: !result ? "•" : !investPassed ? "✕" : result.exploration_report ? "✓" : "•",
     },
     {
       id: "proposals",
       label: "5. Test Proposals",
-      enabled: Boolean(result?.proposals) && investPassed,
+      enabled: true,
       badge: !result ? "•" : !investPassed ? "✕" : result.proposals ? "✓" : "•",
     },
     {
       id: "execute",
       label: "6. 5/5 Execution & Defects",
-      enabled: Boolean(result?.execution_results) && investPassed,
+      enabled: true,
       badge: !result
         ? "•"
         : !investPassed
@@ -289,7 +304,7 @@ export default function HomePage() {
     {
       id: "healer",
       label: "7. Self-Healing & Flakes",
-      enabled: Boolean(result?.heal_proposals) && investPassed,
+      enabled: true,
       badge: !result ? "•" : !investPassed ? "✕" : (result.heal_proposals?.length || 0) > 0 ? "!" : "✓",
     },
   ];
@@ -299,6 +314,7 @@ export default function HomePage() {
     { id: "requirements", label: "Requirements", short: "RQ" },
     { id: "testdata", label: "Test Data", short: "TD" },
     { id: "wizard", label: "Verification Wizard", short: "QA" },
+    { id: "defects", label: "Defects", short: "DF" },
     { id: "nfr", label: "NFR Specialists", short: "NF" },
     { id: "campaigns", label: "Campaigns", short: "CP" },
     { id: "swarm", label: "Swarm Lab", short: "SW" },
@@ -510,7 +526,7 @@ export default function HomePage() {
                     disabled={!st.enabled}
                     onClick={() => setWizardStage(st.id)}
                     aria-current={isSelected ? "step" : undefined}
-                    title={!st.enabled ? "Run Target & Scope and pass INVEST gate first" : st.label}
+                    title={st.label}
                     style={{
                       padding: "8px 14px",
                       borderRadius: 8,
@@ -530,6 +546,9 @@ export default function HomePage() {
                 );
               })}
             </nav>
+            <p style={{ marginTop: -8, marginBottom: 14, color: "#94a3b8", fontSize: 12 }}>
+              Manual mode: open any stage directly. Use "Run Verification Pipeline" from any stage when refreshed artifacts are needed.
+            </p>
 
             {wizardStage === "scope" && (
               <section style={cardStyle}>
@@ -673,6 +692,9 @@ export default function HomePage() {
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No run yet. Run a ticket from 1. Target & Scope.</p>
                 ) : (
                   <>
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
                     {result.ambiguity_report.invest_breakdown && (
                       <div className="grid-invest" style={{ marginBottom: 14 }}>
                         {Object.entries(result.ambiguity_report.invest_breakdown).map(([crit, score]) => (
@@ -720,7 +742,11 @@ export default function HomePage() {
                 {!result?.risk_plan ? (
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No Risk-Based Test Plan generated yet.</p>
                 ) : (
-                  result.risk_plan.items.map((p) => (
+                  <>
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
+                    {result.risk_plan.items.map((p) => (
                     <div key={p.ac_id} style={{ padding: "10px 0", borderBottom: "1px solid #1e293b", fontSize: 14 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                         <span><strong>[{p.risk_tier}]</strong> <code>{p.ac_id}</code> — {p.title}</span>
@@ -735,7 +761,8 @@ export default function HomePage() {
                         </div>
                       )}
                     </div>
-                  ))
+                    ))}
+                  </>
                 )}
               </section>
             )}
@@ -749,6 +776,9 @@ export default function HomePage() {
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No exploration data yet.</p>
                 ) : (
                   <div className="grid-two">
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none", gridColumn: "1 / -1", justifySelf: "start" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
                     <div style={{ padding: 12, background: "#0b1020", borderRadius: 8 }}>
                       <strong style={{ fontSize: 14, color: "#38bdf8" }}>Discovered UI Controls ({result.exploration_report.ui_elements.length})</strong>
                       <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13, color: "#cbd5e1" }}>
@@ -783,6 +813,9 @@ export default function HomePage() {
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No test proposals generated yet.</p>
                 ) : (
                   <>
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
                     {result.manual_cases && result.manual_cases.length > 0 && (
                       <div style={{ marginBottom: 22 }}>
                         <h3 style={{ fontSize: 15, color: "#38bdf8", marginBottom: 10 }}>Manual Test Cases ({result.manual_cases.length})</h3>
@@ -861,6 +894,9 @@ export default function HomePage() {
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No execution results yet.</p>
                 ) : (
                   <>
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
                     {result.execution_results.map((r) => {
                       const ok = r.passed_count === r.total_runs;
                       return (
@@ -917,7 +953,11 @@ export default function HomePage() {
                 ) : result.heal_proposals.length === 0 ? (
                   <p style={{ color: "#4ade80", fontSize: 14 }}>✓ All tests passed 5/5 — zero selector drift or flakes detected.</p>
                 ) : (
-                  result.heal_proposals.map((h) => (
+                  <>
+                    <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
+                      {loading ? "Running..." : "Re-run this step"}
+                    </button>
+                    {result.heal_proposals.map((h) => (
                     <div key={h.test_id} style={{ padding: 12, background: "#0b1020", border: "1px solid #1e293b", borderRadius: 8, marginBottom: 10 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 4 }}>
                         <strong>{h.test_id}</strong>
@@ -941,11 +981,50 @@ export default function HomePage() {
                         </>
                       )}
                     </div>
-                  ))
+                    ))}
+                  </>
                 )}
               </section>
             )}
           </>
+        )}
+
+        {activeTab === "defects" && (
+          <section style={cardStyle}>
+            <h2 style={{ marginTop: 0 }}>Defects</h2>
+            <p style={{ color: "#94a3b8", fontSize: 13 }}>Draft defects locally, then sync to your bug system with queue visibility.</p>
+            <div className="table-wrap">
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ textAlign: "left", borderBottom: "1px solid #26314f", color: "#94a3b8" }}>
+                    <th style={{ padding: "6px 8px" }}>Story</th>
+                    <th style={{ padding: "6px 8px" }}>Summary</th>
+                    <th style={{ padding: "6px 8px" }}>Status</th>
+                    <th style={{ padding: "6px 8px" }}>External ID</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {defectDrafts.map((d) => (
+                    <tr key={d.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                      <td style={{ padding: "6px 8px" }}>{d.jira_key}</td>
+                      <td style={{ padding: "6px 8px" }}>{d.summary}</td>
+                      <td style={{ padding: "6px 8px" }}>{d.status}</td>
+                      <td style={{ padding: "6px 8px" }}>{d.external_bug_key || "-"}</td>
+                    </tr>
+                  ))}
+                  {defectDrafts.length === 0 && (
+                    <tr><td colSpan={4} style={{ padding: "10px 8px", color: "#94a3b8" }}>No draft defects yet. Use v2 Defects tab for full drafting workflow.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {loggedDefects.length > 0 && (
+              <p style={{ marginTop: 10, color: "#4ade80", fontSize: 12 }}>Logged defects: {loggedDefects.length}</p>
+            )}
+            {queuedDefects.length > 0 && (
+              <p style={{ marginTop: 6, color: "#facc15", fontSize: 12 }}>Queued items: {queuedDefects.length} (connector unavailable or retry pending)</p>
+            )}
+          </section>
         )}
 
         {activeTab === "nfr" && <NfrView apiBase={API_BASE} environments={environments} report={nfrReport} setReport={setNfrReport} deepReport={uxDeepReport} setDeepReport={setUxDeepReport} />}

@@ -10,8 +10,8 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    .venv/bin/uvicorn apps.api.main:app --host 127.0.0.1 --port 8000
    npm --prefix apps/web run dev
    ```
-2. Open `http://localhost:3000/` in your browser. Use the left sidebar to switch between the 9 workspaces:
-   **Dashboard** (`DB`), **Requirements** (`RQ`), **Test Data** (`TD`), **Verification Wizard** (`QA`), **NFR Specialists** (`NF`), **Campaigns** (`CP`), **Traceability** (`TR`), **Release Readiness** (`RL`), and **Settings & Configs** (`CF`).
+2. Open `http://localhost:3000/` in your browser. Use the left sidebar to switch between workspaces:
+   **Dashboard** (`DB`), **Requirements** (`RQ`), **Test Data** (`TD`), **Verification Wizard** (`QA`), **Defects** (`DF`), **NFR Specialists** (`NF`), **Campaigns** (`CP`), **Traceability** (`TR`), **Release Readiness** (`RL`), and **Settings & Configs** (`CF`).
 3. Optional (recommended for backlog #62 Code DAG Navigator): start local Graphify MCP for live graph refresh:
    ```bash
    # Build/update graph artifact for this repo
@@ -35,6 +35,9 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
 2. **Environment Profiles:**
    - Verify `local-sandbox` (`http://localhost:8100`) is set as default, or create a new sandbox environment profile.
    - Any environment flagged **`is_prod = true`** is shown as `prod-locked` and automatically blocks mutating pipeline, NFR, and campaign runs (`HTTP 403`).
+   - Sprint 8 guardrails now run before expensive execution:
+     - **Pre-flight canary** validates environment health + auth persona validity.
+     - **OpenAPI diff gate** blocks breaking contract changes against the stored baseline.
 3. **LLM Providers & Integrations:**
    - Enter API keys (e.g., OpenRouter/OpenAI/Anthropic) or leave empty to run in deterministic offline mode.
    - Optionally configure Jira, Confluence, or TestRail/Xray/ReportPortal credentials.
@@ -74,6 +77,7 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
 3. **Stages 2–6 (`INVEST Gate` → `Risk Plan` → `AUT Explore` → `Proposals` → `5x5 Execute`):**
    - Click through the stage pills at the top of the wizard to inspect the INVEST breakdown, Risk-Based Test Plan (`P0`/`P1`/`P2`), discovered UI/API surface, generated test proposals (manual + API/SQL/UI), and 5x5 flakiness results.
    - If a story fails INVEST (e.g. `SHOP-102`), the pipeline pauses at `needs_po_clarification` and surfaces the exact PO questions.
+   - Manual mode is enabled: each stage tab is directly accessible, and each stage has a **Re-run this step** action (executes the latest full verification run and refreshes artifacts).
 4. **Stage 7 (`Defect & Healer`):**
    - For any failed test, review the **DefectDraft** (`cluster_signature`, repro steps, expected vs. actual) and **SelfHealProposal** (anti-weakening validated diff).
    - Click **Approve** (enqueues/flushes to Jira via `SyncOutbox`) or **Reject** (optionally tagging `false_positive`, `weak_assertion`, `wrong_layer`, `missing_edge_case`, or `other` to feed the learning candidates queue).
@@ -96,7 +100,12 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    - Set **Campaign Type** (`Sprint-End`, `Release-End`, `Ad-Hoc`), **Risk Scope** (`P0-only`, `P0+P1`, `Full`), **Campaign Environment**, and **Campaign Owner**.
    - Click **Create Campaign**.
 3. Click **Run Now** on the created campaign to execute all scoped stories and compute the campaign verdict (`GO`, `CONDITIONAL`, `NO-GO`).
-4. For manual or external CI runs:
+   - If preflight/auth or OpenAPI gate fails, the campaign records `ENV_BLOCKED` with the reason in run summary.
+   - You can run deterministic **shadow mode** by calling `POST /api/campaigns/{id}/run` with `{ "mode": "shadow", "shadow_requests": [...] }`; mutating methods are blocked and diffs are classified as `SHADOW_DIFF`.
+4. Shared staging now uses **TDM lease locking** (`env:<env-name>`) to prevent duplicate concurrent checkouts.
+   - Inspect active leases via `GET /api/tdm/leases`.
+   - Force release via `POST /api/tdm/leases/{resource_key}/release` (admin only).
+5. For manual or external CI runs:
    - Click **Export Package** to download/copy manual test steps.
    - Paste JSON results and click **Import Results** (idempotent by payload hash or explicit `idempotency_key`) to ingest external TestRail/Xray/ReportPortal outcomes.
    - Authorized roles can apply a **Verdict Override** with an audit reason.
@@ -127,6 +136,43 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    - **C. Quality Metrics, G. Regression Campaigns, D. Agentic Pipeline Progress, E. Coverage, F. Recent Activity & Next Best Action:** Track live numerators/denominators and click **View Details →** to jump directly to the next highest-priority action.
    - **Active Sprint Strip:** View the active sprint's separate readiness counts (`Verified`, `Blocked`, `Uncovered`, `Unexecuted`) and click **Inspect Stories →** or **View Sprint Runs →**.
    - **Subagent Assignment Trace (collapsible):** Expand at the bottom to inspect skill routing, `fallback_count`, and `total_latency_ms` (click **Refresh Trace** to pull the latest router run).
+
+---
+
+## V2 Usability & Parity Updates (current)
+
+For `http://localhost:3000/v2`, the following operator-facing improvements are available:
+
+- **Traceability**
+  - Requirement matrix now includes **Linked Tests** counts per requirement.
+  - Requirement matrix now includes **Defects** counts per requirement and a clear selected-row visual state.
+  - Clicking a requirement opens **Requirement Coverage Detail** with linked test IDs and run-result summary (`passed/total` or `not executed`).
+  - Requirement detail includes linked defect IDs and shortcut navigation to the dedicated Defects workspace.
+  - **Find Gaps** is requirement-specific (filters by each requirement’s gap state and linked coverage), not global test count.
+  - Code DAG navigator remains available but is collapsed by default in Traceability to prioritize requirement/test evidence.
+
+- **Test Plan & Design**
+  - Test-case table supports **pagination** and **rows-per-page** controls (no fixed top-12 truncation).
+  - Test-case table now shows **Story** and **Sprint** linkage with story/sprint filters for focused analysis.
+
+- **Defects**
+  - New dedicated Defects workspace supports **draft-first** triage with story mapping and evidence paths.
+  - Explicit **Log Defect** action syncs through connector outbox; if connector is unavailable, items remain queued with warning status.
+
+- **Test Data**
+  - Fixture table includes **Test Case** mapping visibility (`test_case_id` or `unmapped`).
+  - Fixture list supports **pagination** and story filtering (`All stories` + per-story selection).
+
+- **Campaigns**
+  - Create Campaign modal supports **Load from Sprint** and **manual story selection** via checklist.
+  - Campaign creation now posts selected stories and optional sprint metadata instead of auto-slicing to first 3 stories.
+
+- **Configs**
+  - Circuit-breaker save path uses `/api/settings/circuit-breakers` with explicit error surfacing.
+  - V2 Configs now includes inline editors for:
+    - provider key test/save,
+    - connector credential save,
+    - environment profile create/save.
 
 ---
 

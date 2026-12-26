@@ -30,26 +30,62 @@ export function V2CampaignsView({
   const [name, setName] = useState("Sprint Regression Campaign");
   const [envName, setEnvName] = useState(environments[0]?.name || "local-sandbox");
   const [riskScope, setRiskScope] = useState<"P0-only" | "P0+P1" | "full">("P0+P1");
+  const [campaignOwner, setCampaignOwner] = useState("qa-lead");
+  const [selectedSprintId, setSelectedSprintId] = useState("");
+  const [selectedStoryKeys, setSelectedStoryKeys] = useState<string[]>(issues[0]?.key ? [issues[0].key] : []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
+  const [localError, setLocalError] = useState("");
+
+  const sprintOptions = Array.from(
+    new Map(
+      issues
+        .filter((i) => i.sprint_id && i.sprint_name)
+        .map((i) => [i.sprint_id as string, { id: i.sprint_id as string, name: i.sprint_name as string, state: i.sprint_state || "" }])
+    ).values()
+  );
+
+  function loadFromSprint(sprintId: string) {
+    setSelectedSprintId(sprintId);
+    if (!sprintId) return;
+    const keys = issues.filter((i) => i.sprint_id === sprintId).map((i) => i.key);
+    if (keys.length > 0) setSelectedStoryKeys(keys);
+    const sprint = sprintOptions.find((s) => s.id === sprintId);
+    if (sprint) setName(`${sprint.name} Regression`);
+  }
+
+  function toggleStoryKey(key: string) {
+    setSelectedStoryKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  }
 
   async function createCampaign() {
+    if (selectedStoryKeys.length === 0) {
+      setLocalError("Select at least one story for the campaign.");
+      return;
+    }
     setBusyId("create");
     setStatusMsg("");
+    setLocalError("");
     try {
+      const selectedSprint = sprintOptions.find((s) => s.id === selectedSprintId);
       await apiRequest(`${apiBase}/api/campaigns`, {
         method: "POST",
         body: JSON.stringify({
           name: name.trim() || "Regression Campaign",
           campaign_type: "sprint_end",
-          story_keys: issues.slice(0, 3).map((i) => i.key),
+          story_keys: selectedStoryKeys,
           risk_scope: riskScope,
           env_name: envName,
+          sprint_id: selectedSprint?.id || null,
+          sprint_name: selectedSprint?.name || null,
+          campaign_owner: campaignOwner.trim() || "qa-lead",
         }),
       });
       setShowCreate(false);
       setStatusMsg("Campaign created.");
       onRefresh();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to create campaign.");
     } finally {
       setBusyId(null);
     }
@@ -58,6 +94,7 @@ export function V2CampaignsView({
   async function runCampaign(id: string) {
     setBusyId(id);
     setStatusMsg("");
+    setLocalError("");
     try {
       await apiRequest(`${apiBase}/api/campaigns/${id}/run`, {
         method: "POST",
@@ -65,6 +102,8 @@ export function V2CampaignsView({
       });
       setStatusMsg(`Campaign ${id} executed.`);
       onRefresh();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to run campaign.");
     } finally {
       setBusyId(null);
     }
@@ -95,6 +134,11 @@ export function V2CampaignsView({
       {errorMsg && (
         <div className="v2-card" role="alert" style={{ marginBottom: 14, borderColor: "#fecaca", background: "#fef2f2" }}>
           <span style={{ color: "var(--v2-danger)", fontSize: 13 }}>{errorMsg}</span>
+        </div>
+      )}
+      {localError && (
+        <div className="v2-card" role="alert" style={{ marginBottom: 14, borderColor: "#fecaca", background: "#fef2f2" }}>
+          <span style={{ color: "var(--v2-danger)", fontSize: 13 }}>{localError}</span>
         </div>
       )}
 
@@ -194,8 +238,33 @@ export function V2CampaignsView({
                   <option key={env.name} value={env.name}>{env.name}</option>
                 ))}
               </select>
+              <select className="v2-input" value={selectedSprintId} onChange={(e) => loadFromSprint(e.target.value)}>
+                <option value="">Load stories from sprint...</option>
+                {sprintOptions.map((sp) => (
+                  <option key={sp.id} value={sp.id}>{sp.name} ({sp.state})</option>
+                ))}
+              </select>
+              <input className="v2-input" value={campaignOwner} onChange={(e) => setCampaignOwner(e.target.value)} placeholder="Campaign owner" />
+              <div className="v2-card" style={{ padding: 10, maxHeight: 180, overflowY: "auto" }}>
+                <div className="v2-muted" style={{ marginBottom: 8 }}>
+                  Stories in campaign ({selectedStoryKeys.length})
+                </div>
+                <div style={{ display: "grid", gap: 6 }}>
+                  {issues.map((issue) => (
+                    <label key={issue.key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedStoryKeys.includes(issue.key)}
+                        onChange={() => toggleStoryKey(issue.key)}
+                      />
+                      <strong>{issue.key}</strong>
+                      <span className="v2-muted">{issue.summary}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
               <div className="v2-actions" style={{ justifyContent: "flex-end" }}>
-                <button type="button" className="v2-btn primary" disabled={busyId === "create"} onClick={() => void createCampaign()}>
+                <button type="button" className="v2-btn primary" disabled={busyId === "create" || selectedStoryKeys.length === 0} onClick={() => void createCampaign()}>
                   {busyId === "create" ? "Creating..." : "Create Campaign"}
                 </button>
               </div>
