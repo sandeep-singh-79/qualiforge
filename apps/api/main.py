@@ -1950,6 +1950,8 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 {"run_id": run_id, "jira_key": cmd["jira_key"], "target_url": target, "mode": "hitl"},
                 config={"configurable": {"thread_id": run_id}},
             )
+        except GenerationPayloadError as exc:
+            out = {"status": "invalid_generation_payload", "error": str(exc)}
         finally:
             await graph.checkpointer.conn.close()
         reply = f"### QA ChatOps (`@{cmd['action']}` on `{cmd['jira_key']}`)\n- **Run:** `{run_id}`\n- **Status:** `{out.get('status')}`"

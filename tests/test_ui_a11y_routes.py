@@ -50,24 +50,34 @@ def _run_axe(page, route: str, viewport_label: str = VIEWPORT) -> list[UxDeepVio
 def _keyboard_focus_stops(page) -> list[bool]:
     """Tab through the page and record whether each app stop is a visible focused element.
 
-    Next.js dev overlay (nextjs-portal) and the document wrap to <body> are not app stops and are skipped.
+    In dev mode the Next.js overlay (nextjs-portal) sits at the end of the document, so Tab wraps
+    through <body> after it. Those two steps are skipped only when they follow each other. Any other
+    focus loss on <body> is an app stop and fails.
     """
     page.evaluate("() => document.activeElement && document.activeElement.blur()")
     stops: list[bool] = []
+    after_overlay = False
     presses = 0
     while len(stops) < KEYBOARD_TAB_PRESSES and presses < KEYBOARD_TAB_PRESSES * 3:
         presses += 1
         page.keyboard.press("Tab")
-        result = page.evaluate(
+        kind = page.evaluate(
             """() => {
                 const el = document.activeElement;
-                if (!el || el === document.body || el.closest('nextjs-portal')) return null;
+                if (!el || el === document.body) return 'body';
+                if (el.closest('nextjs-portal')) return 'overlay';
                 const rect = el.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
+                return rect.width > 0 && rect.height > 0 ? 'visible' : 'hidden';
             }"""
         )
-        if result is not None:
-            stops.append(bool(result))
+        if kind == "overlay":
+            after_overlay = True
+            continue
+        if kind == "body" and after_overlay:
+            after_overlay = False
+            continue
+        after_overlay = False
+        stops.append(kind == "visible")
     return stops
 
 

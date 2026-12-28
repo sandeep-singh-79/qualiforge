@@ -24,8 +24,10 @@ def test_v2_test_design_shows_generation_gaps_keyboard_focusable() -> None:
             gaps = page.get_by_role("region", name="Generation gaps")
             expect(gaps).to_be_visible()
             expect(gaps).to_contain_text(GAP_REASON)
-            gaps.locator("li").first.focus()
+            page.get_by_role("button", name="Approve Plan", exact=True).focus()
+            page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement?.tagName") == "LI"
+            assert page.evaluate("!!document.activeElement.closest('section[aria-label=\"Generation gaps\"]')")
         finally:
             browser.close()
 
@@ -52,7 +54,9 @@ def test_classic_proposals_show_generation_gaps_keyboard_focusable() -> None:
             expect(gaps).to_be_visible()
             expect(gaps).to_contain_text(GAP_REASON)
             expect(page.get_by_role("heading", name="SQL QA Tests")).to_have_count(0)
-            gaps.locator("li").first.focus()
+            page.get_by_role("button", name="Re-run this step").focus()
+            page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement?.tagName") == "LI"
+            assert page.evaluate("!!document.activeElement.closest('section[aria-label=\"Generation gaps\"]')")
         finally:
             browser.close()

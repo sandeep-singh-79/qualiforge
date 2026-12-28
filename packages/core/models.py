@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
+
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
@@ -301,6 +302,23 @@ class TdmLease(SQLModel, table=True):
     last_cleanup_status: str = Field(default="unknown", index=True)  # unknown | cleaned | failed
     last_run_id: Optional[str] = Field(default=None, index=True)
     updated_at: datetime = Field(default_factory=_now)
+
+
+class GenerationGapRow(SQLModel, table=True):
+    """Criteria that produced no script in a run. Never counted as test coverage."""
+
+    __tablename__ = "generation_gaps"
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    run_id: str = Field(index=True)
+    jira_key: str = Field(index=True)
+    ac_id: str
+    title: str
+    check_type: str  # api | sql
+    priority: str = "P2"  # P0 | P1 | P2
+    status: str = "not_generated"
+    reason: str
+    created_at: datetime = Field(default_factory=_now)
 
 
 class ExecutionPlanRow(SQLModel, table=True):

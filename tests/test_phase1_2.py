@@ -124,6 +124,8 @@ async def test_clean_pipeline_and_mutation_kill_eval(tmp_path: Path) -> None:
     )
     assert clean_out["status"] == "completed"
     assert clean_out["defect_drafts"] == []
+    assert len(clean_out["proposals"]) >= 5
+    assert len(clean_out["execution_results"]) >= 5
     assert len(clean_out["execution_results"]) == len(clean_out["proposals"])
     assert {r["test_id"] for r in clean_out["execution_results"]} == {p["ac_id"] for p in clean_out["proposals"]}
     assert all(r["passed_count"] == 5 and r["total_runs"] == 5 for r in clean_out["execution_results"])

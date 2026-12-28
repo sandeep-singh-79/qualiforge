@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Engine
 
@@ -41,9 +42,12 @@ def evaluate_release_readiness(
     p0_tests = [t for t in tests if t.get("priority") == "P0" and t.get("test_type") != "manual"]
     stale_p0 = sum(1 for t in p0_tests if t.get("status") == "stale")
 
+    # A P0 criterion with no generated script is uncovered. Gap rows hold only the latest run per story.
+    uncovered_p0 = [g for g in graph["generation_gaps"] if g["priority"] == "P0" and g["check_type"] == "api"]
     run_by_test = {r["test_id"]: r for r in runs}
     executed_p0 = [t for t in p0_tests if t["id"] in run_by_test]
-    p0_cov = round((len(executed_p0) / len(p0_tests) * 100.0), 1) if p0_tests else 100.0
+    p0_total = len(p0_tests) + len(uncovered_p0)
+    p0_cov = round((len(executed_p0) / p0_total * 100.0), 1) if p0_total else 100.0
     passed_p0 = [t for t in executed_p0 if run_by_test[t["id"]]["passed_count"] == run_by_test[t["id"]]["total_runs"]]
     p0_pass = round((len(passed_p0) / len(executed_p0) * 100.0), 1) if executed_p0 else 100.0
     a11y_p0 = sum(run_by_test[t["id"]].get("a11y_violations", 0) for t in executed_p0)
@@ -54,6 +58,8 @@ def evaluate_release_readiness(
     open_p1_defects = len(unwaived_defects) - open_p0_defects
 
     blockers: list[str] = []
+    if uncovered_p0:
+        blockers.append(f"{len(uncovered_p0)} P0 criteria have no generated script")
     if p0_cov < 100.0:
         blockers.append(f"P0 coverage is {p0_cov}% (requires 100%)")
     if p0_pass < 100.0:

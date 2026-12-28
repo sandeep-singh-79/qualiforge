@@ -6,10 +6,12 @@ import json
 from typing import Any
 
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select
 
+from packages.core.contracts import PerformanceReport
 from packages.core.models import (
     Defect,
+    GenerationGapRow,
     NfrReportRow,
     Requirement,
     SpecAndCode,
@@ -19,7 +21,6 @@ from packages.core.models import (
     TestPlan,
     TestRun,
 )
-from packages.core.contracts import PerformanceReport
 
 
 def _hash_obj(obj: Any) -> str:
@@ -198,6 +199,24 @@ def persist_pipeline_traceability(engine: Engine, out: dict[str, Any]) -> None:
                     if tc_row is not None:
                         tc_row.status = "quarantined"
 
+        # 7c. Generation gaps: the latest run defines the story's gaps, so earlier rows for the story are replaced.
+        # Stored so the release gate can see uncovered criteria. Never TestCase rows.
+        jira_key = out.get("jira_key", "")
+        session.exec(delete(GenerationGapRow).where(GenerationGapRow.jira_key == jira_key))
+        for gap in out.get("generation_gaps", []):
+            session.add(
+                GenerationGapRow(
+                    run_id=out.get("run_id", ""),
+                    jira_key=jira_key,
+                    ac_id=gap["ac_id"],
+                    title=gap["title"],
+                    check_type=gap["check_type"],
+                    priority=gap.get("priority", "P2"),
+                    status=gap.get("status", "not_generated"),
+                    reason=gap["reason"],
+                )
+            )
+
         session.commit()
 
 
@@ -214,6 +233,7 @@ def get_traceability_graph(engine: Engine) -> dict[str, Any]:
         runs = [r.model_dump() for r in session.exec(select(TestRun)).all()]
         defects = [d.model_dump() for d in session.exec(select(Defect)).all()]
         steerings = [s.model_dump() for s in session.exec(select(SteeringLog)).all()]
+        gaps = [g.model_dump() for g in session.exec(select(GenerationGapRow)).all()]
     return {
         "counts": {
             "requirements": len(reqs),
@@ -223,6 +243,7 @@ def get_traceability_graph(engine: Engine) -> dict[str, Any]:
             "runs": len(runs),
             "defects": len(defects),
             "steering_events": len(steerings),
+            "generation_gaps": len(gaps),
         },
         "requirements": reqs,
         "test_plans": plans,
@@ -231,6 +252,7 @@ def get_traceability_graph(engine: Engine) -> dict[str, Any]:
         "runs": runs,
         "defects": defects,
         "steering_events": steerings,
+        "generation_gaps": gaps,
     }
 
 

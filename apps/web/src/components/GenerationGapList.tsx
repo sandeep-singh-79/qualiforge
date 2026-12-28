@@ -3,10 +3,10 @@ import React from "react";
 import { GenerationGap } from "./types";
 
 export function GenerationGapList({ gaps, status }: { gaps: GenerationGap[]; status?: string }) {
-  if (status === "no_criteria") {
+  if (status === "needs_po_clarification") {
     return (
       <p role="status" style={{ fontSize: 13, color: "#94a3b8", margin: "0 0 12px" }}>
-        No criteria to generate from: no test scripts or manual cases were produced.
+        Generation did not run: the story has no criteria and needs PO clarification.
       </p>
     );
   }

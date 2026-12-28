@@ -10,7 +10,12 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from packages.agents.graph import build_pipeline_graph, expand_impacted_symbols, is_proposal_impacted
+from packages.agents.generator import GenerationPayloadError
+from packages.agents.graph import (
+    build_pipeline_graph,
+    expand_impacted_symbols,
+    is_proposal_impacted,
+)
 from packages.connectors import MockJiraAdapter, MockTestManagementAdapter
 from packages.core.contracts import DefectDraft, ExecutionResult
 from packages.runners.reporters import write_junit_xml, write_sarif_report
@@ -61,6 +66,9 @@ async def _cmd_run(ticket: str, target_url: str) -> int:
             {"run_id": run_id, "jira_key": ticket, "target_url": target_url, "mode": "hitl"},
             config={"configurable": {"thread_id": run_id}},
         )
+    except GenerationPayloadError as exc:
+        print(json.dumps({"run_id": run_id, "status": "invalid_generation_payload", "error": str(exc)}, indent=2))
+        return 1
     finally:
         await graph.checkpointer.conn.close()
     print(json.dumps({"run_id": run_id, "status": out["status"], "defects": len(out.get("defect_drafts", []))}, indent=2))
@@ -110,6 +118,8 @@ def cli(argv: list[str] | None = None) -> None:
                     {"run_id": run_id, "jira_key": args.ticket, "target_url": args.target_url, "mode": "hitl", "changed_files": changed},
                     config={"configurable": {"thread_id": run_id}},
                 )
+            except GenerationPayloadError as exc:
+                raise SystemExit(f"Invalid generation payload: {exc}") from exc
             finally:
                 await graph.checkpointer.conn.close()
             out_dir = Path(args.output_dir)

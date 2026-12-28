@@ -84,6 +84,7 @@ class GenerationGap(BaseModel):
     title: str
     check_type: Literal["api", "sql"]
     status: Literal["not_generated"] = "not_generated"
+    priority: Literal["P0", "P1", "P2"] = "P2"
     reason: str
 
 

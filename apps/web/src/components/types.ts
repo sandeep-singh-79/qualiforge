@@ -220,6 +220,7 @@ export type GenerationGap = {
   title: string;
   check_type: "api" | "sql";
   status: "not_generated";
+  priority: "P0" | "P1" | "P2";
   reason: string;
 };
 
@@ -302,7 +303,7 @@ export type PipelineResult = {
   }>;
   auto_synced_ids?: string[];
   generation_gaps?: GenerationGap[];
-  generation_status?: "completed" | "no_criteria";
+  generation_status?: "completed" | "needs_po_clarification";
   autonomous_write_guard?: {
     mode: "hitl" | "autonomous";
     external_writes_enabled: boolean;

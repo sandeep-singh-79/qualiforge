@@ -41,6 +41,8 @@ def test_all_artifacts_persisted_in_traceability_across_restarts(tmp_path: Path)
     body = res.json()
     assert counts["tests"] == len(body["manual_cases"]) + len(body["proposals"])
     assert counts["runs"] == len(body["execution_results"])
+    assert len(body["proposals"]) >= 5
+    assert counts["runs"] >= 5
     assert counts["steering_events"] == 1
     assert any(t["test_type"] == "manual" for t in trace["tests"])
     assert not any(t["test_type"] == "sql" for t in trace["tests"])

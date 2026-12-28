@@ -18,9 +18,12 @@ Prioritization uses:
 
 ## 2026-12-28 — S2-01 generation gaps (#64, implemented, awaiting Tester and acceptance)
 
-- A criterion with no grounded template produces no test script and no manual case. It is reported as a generation gap with the reason `No script generated: no grounded template matches this criterion.` Gaps are not persisted as tests, so they never count as coverage.
+- A criterion with no grounded template produces no test script and no manual case. It is reported as a generation gap with the reason `No script generated: no grounded template matches this criterion.` Gaps are not stored as tests, so they never count as coverage.
+- Gaps are stored in a new table `generation_gaps` (`GenerationGapRow`). Migration: additive only. `init_db` creates the table with `create_all`, and no existing table changes. Rollback: drop `generation_gaps`. The latest run for a story replaces that story's gap rows.
+- The release gate blocks Go when a P0 criterion has no generated script. A P0 criterion whose only gap is a DB check does not block, because its API check still runs.
+- Empty or blank criteria stop at the ambiguity gate with `status: needs_po_clarification` and `generation_status: needs_po_clarification`. Generation does not run.
+- A criterion with a blank ID or title that reaches generation returns 422 from the API. The CLI and ChatOps paths report the same error.
 - The SQL templates were removed. They created their own in-memory SQLite table, seeded it and asserted on that data, so they could not fail on a product bug. Criteria recommending SQL now report `No script generated: no database source configured.` The API checks that those templates also made (tenant isolation on `GET /api/orders`, checkout total) are kept as the existing API tests. `test_orders_tenant_isolated` now fails when `BUG_AUTH_BYPASS_ORDERS` is on.
-- An empty criteria list reports `generation_status: no_criteria`. A criterion with a blank ID or title returns 422.
 - `/` and `/v2` show the gap list (`GenerationGapList`). Both views pass the axe and keyboard gate at desktop and 390px width.
 - **Follow-up (blocked):** real database verification. Blocked until a persistence source is configured for the target. The sandbox keeps orders in a Python list, so there is nothing to query.
 - **Follow-up (not in S2-01):** the steered edge-case test still ignores the hint text (#151).

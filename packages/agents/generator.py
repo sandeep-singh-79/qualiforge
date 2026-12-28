@@ -98,7 +98,12 @@ def _validate_plan_items(plan: RiskTestPlan) -> None:
 
 
 def generation_status(plan: RiskTestPlan) -> str:
-    return "completed" if plan.items else "no_criteria"
+    """Empty criteria cannot be generated from, so the story needs PO clarification."""
+    return "completed" if plan.items else "needs_po_clarification"
+
+
+def _gap_priority(risk_tier: str) -> str:
+    return risk_tier if risk_tier in ("P0", "P1", "P2") else "P2"
 
 
 def generate_generation_gaps(plan: RiskTestPlan) -> list[GenerationGap]:
@@ -106,10 +111,15 @@ def generate_generation_gaps(plan: RiskTestPlan) -> list[GenerationGap]:
     _validate_plan_items(plan)
     gaps: list[GenerationGap] = []
     for item in plan.items:
+        priority = _gap_priority(item.risk_tier)
         if _build_pytest_for_ac(item.ac_id, item.title) is None:
-            gaps.append(GenerationGap(ac_id=item.ac_id, title=item.title, check_type="api", reason=API_GAP_REASON))
+            gaps.append(
+                GenerationGap(ac_id=item.ac_id, title=item.title, check_type="api", priority=priority, reason=API_GAP_REASON)
+            )
         if "sql" in item.recommended_types:
-            gaps.append(GenerationGap(ac_id=item.ac_id, title=item.title, check_type="sql", reason=SQL_GAP_REASON))
+            gaps.append(
+                GenerationGap(ac_id=item.ac_id, title=item.title, check_type="sql", priority=priority, reason=SQL_GAP_REASON)
+            )
     return gaps
 
 def generate_manual_cases_from_plan(

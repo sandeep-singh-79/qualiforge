@@ -272,6 +272,7 @@ def build_pipeline_graph(
         return {
             "ambiguity_report": report.model_dump(),
             "status": status,
+            "generation_status": None if report.proceed_recommended else "needs_po_clarification",
             "tokens_used": tokens,
             "cost_usd": round(cost, 6),
             "fallback_count": fallbacks,

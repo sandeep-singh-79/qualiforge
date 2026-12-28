@@ -39,8 +39,11 @@ def test_typescript_pipeline_result_includes_guard_fields() -> None:
 def test_generation_gap_contract_mirrored_in_types_ts() -> None:
     root = Path(__file__).resolve().parents[1]
     contracts = (root / "packages" / "core" / "contracts.py").read_text(encoding="utf-8")
+    models = (root / "packages" / "core" / "models.py").read_text(encoding="utf-8")
     types_ts = (root / "apps" / "web" / "src" / "components" / "types.ts").read_text(encoding="utf-8")
     assert "class GenerationGap(BaseModel):" in contracts
+    assert "class GenerationGapRow(SQLModel, table=True):" in models
     assert "export type GenerationGap = {" in types_ts
+    assert 'priority: "P0" | "P1" | "P2";' in types_ts
     assert "generation_gaps?: GenerationGap[];" in types_ts
-    assert 'generation_status?: "completed" | "no_criteria";' in types_ts
+    assert 'generation_status?: "completed" | "needs_po_clarification";' in types_ts
