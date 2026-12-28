@@ -77,6 +77,16 @@ class TestProposal(BaseModel):
     data_fixtures_required: list[str] = Field(default_factory=list)
 
 
+class GenerationGap(BaseModel):
+    """A criterion that produced no script. It is never counted as coverage."""
+
+    ac_id: str
+    title: str
+    check_type: Literal["api", "sql"]
+    status: Literal["not_generated"] = "not_generated"
+    reason: str
+
+
 class ManualTestStep(BaseModel):
     step_number: int
     action: str

@@ -36,6 +36,8 @@ import {
   inputStyle,
 } from "../components/types";
 
+import { GenerationGapList } from "../components/GenerationGapList";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
 
 export default function HomePage() {
@@ -844,7 +846,7 @@ export default function HomePage() {
             {wizardStage === "proposals" && (
               <section style={cardStyle}>
                 <h2 ref={stageHeadingRef} tabIndex={-1} style={{ marginTop: 0, fontSize: 18 }}>
-                  5. Test Proposals (Manual, Automated & SQL) {result ? `(${result.jira_key})` : ""}
+                  5. Test Proposals (Manual & Automated) {result ? `(${result.jira_key})` : ""}
                 </h2>
                 {!result?.proposals ? (
                   <p style={{ color: "#94a3b8", fontSize: 14 }}>No test proposals generated yet.</p>
@@ -853,6 +855,7 @@ export default function HomePage() {
                     <button onClick={runPipeline} disabled={loading} style={{ marginBottom: 10, padding: "6px 12px", borderRadius: 6, background: "#1d4ed8", color: "#fff", border: "none" }}>
                       {loading ? "Running..." : "Re-run this step"}
                     </button>
+                    <GenerationGapList gaps={result.generation_gaps ?? []} status={result.generation_status} />
                     {result.manual_cases && result.manual_cases.length > 0 && (
                       <div style={{ marginBottom: 22 }}>
                         <h3 style={{ fontSize: 15, color: "#38bdf8", marginBottom: 10 }}>Manual Test Cases ({result.manual_cases.length})</h3>
@@ -862,7 +865,7 @@ export default function HomePage() {
                               <strong>[{mc.priority}] {mc.title}</strong>
                               <span style={{ color: "#a78bfa", fontSize: 12 }}>{mc.istqb_technique}</span>
                             </div>
-                            <div className="table-wrap">
+                            <div className="table-wrap" role="region" aria-label={`Manual steps for ${mc.ac_id}`} tabIndex={0}>
                               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                                 <thead>
                                   <tr style={{ borderBottom: "1px solid #26314f", color: "#94a3b8", textAlign: "left" }}>
@@ -889,16 +892,16 @@ export default function HomePage() {
                       </div>
                     )}
 
-                    {(["ui", "api", "sql"] as const).map((cat) => {
+                    {(["ui", "api"] as const).map((cat) => {
                       const group = (result.proposals || []).filter((p) => (cat === "ui" ? p.test_type === "ui" || p.test_type === "a11y" : p.test_type === cat));
-                      const labelMap = { ui: "UI & Accessibility Tests", api: "API Tests", sql: "SQL QA Tests" };
+                      const labelMap = { ui: "UI & Accessibility Tests", api: "API Tests" };
                       return (
                         <div key={cat} style={{ marginBottom: 16 }}>
-                          <h3 style={{ fontSize: 15, color: cat === "sql" ? "#facc15" : cat === "ui" ? "#38bdf8" : "#4ade80", marginBottom: 8 }}>
+                          <h3 style={{ fontSize: 15, color: cat === "ui" ? "#38bdf8" : "#4ade80", marginBottom: 8 }}>
                             {labelMap[cat]} ({group.length})
                           </h3>
                           {group.length === 0 ? (
-                            <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 8px" }}>No {labelMap[cat]} generated for this run.</p>
+                            <p style={{ fontSize: 13, color: "#94a3b8", margin: "0 0 8px" }}>No {labelMap[cat]} generated for this run.</p>
                           ) : (
                             group.map((prop) => (
                               <div key={prop.ac_id} style={{ padding: 12, background: "#0b1020", border: "1px solid #1e293b", borderRadius: 8, marginBottom: 10 }}>

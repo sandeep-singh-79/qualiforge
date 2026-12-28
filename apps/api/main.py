@@ -27,6 +27,7 @@ from packages.agents.campaign_runner import (
 )
 from packages.agents.chatops import parse_chatops_command
 from packages.agents.closed_loop import analyze_escaped_defect, detect_spec_drift
+from packages.agents.generator import GenerationPayloadError
 from packages.agents.graph import build_pipeline_graph
 from packages.agents.llm_router import LLMRouter
 from packages.agents.optimizer import (
@@ -926,6 +927,8 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 },
                 config={"configurable": {"thread_id": run_id}},
             )
+        except GenerationPayloadError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
         except (ConnectionError, OSError, httpx.HTTPError) as exc:

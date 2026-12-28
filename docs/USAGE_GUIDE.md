@@ -145,6 +145,9 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
 - UI tests need the API on `:8000` and the web app on `:3000`. Run them with `QA_REQUIRE_PLAYWRIGHT=1 .venv/bin/pytest -q tests/`. In CI or strict mode, a missing server fails the test; it never skips.
 - `tests/test_ui_a11y_routes.py` runs axe-core and a Tab-key check against `/` and `/v2`. It blocks on any critical or serious violation and on any Tab stop without a visible focused element. Moderate and minor issues are not blocking.
 
+- In `Verification Wizard` stage 5 (`Test Proposals`), a **Generation gaps** list shows each criterion that produced no script, with the reason. Gaps are not counted as coverage. A database check is shown as a gap (`No script generated: no database source configured`) until a database source is configured for the target. `/v2` shows the same list on **Test Plan & Design**.
+- In the `Test Plan & Design` view, a run with no criteria shows "No criteria to generate from".
+
 ## V2 Usability & Parity Updates (current)
 
 For `http://localhost:3000/v2`, the following operator-facing improvements are available:

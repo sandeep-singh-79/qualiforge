@@ -34,3 +34,13 @@ def test_typescript_pipeline_result_includes_guard_fields() -> None:
     assert "external_writes_enabled: boolean;" in content
     assert "external_writes_verified: boolean;" in content
     assert "external_writes_performed: boolean;" in content
+
+
+def test_generation_gap_contract_mirrored_in_types_ts() -> None:
+    root = Path(__file__).resolve().parents[1]
+    contracts = (root / "packages" / "core" / "contracts.py").read_text(encoding="utf-8")
+    types_ts = (root / "apps" / "web" / "src" / "components" / "types.ts").read_text(encoding="utf-8")
+    assert "class GenerationGap(BaseModel):" in contracts
+    assert "export type GenerationGap = {" in types_ts
+    assert "generation_gaps?: GenerationGap[];" in types_ts
+    assert 'generation_status?: "completed" | "no_criteria";' in types_ts

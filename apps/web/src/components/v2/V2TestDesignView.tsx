@@ -2,6 +2,8 @@
 import React, { useState } from "react";
 import { JiraIssue, PipelineResult, SprintInfo, TraceabilityData } from "../types";
 
+import { GenerationGapList } from "../GenerationGapList";
+
 export function V2TestDesignView({
   pipelineResult,
   traceability,
@@ -96,6 +98,8 @@ export function V2TestDesignView({
         <div className="v2-card"><div className="v2-kpi-label">Automation Ready</div><div className="v2-kpi-value">{proposals.length || persistedTests.length}</div></div>
         <div className="v2-card"><div className="v2-kpi-label">Risk Items</div><div className="v2-kpi-value">{riskItems.length}</div></div>
       </div>
+
+      <GenerationGapList gaps={pipelineResult?.generation_gaps ?? []} status={pipelineResult?.generation_status} />
 
       <div className="v2-grid-2">
         <div className="v2-card">

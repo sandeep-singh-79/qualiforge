@@ -14,8 +14,10 @@ from langgraph.graph import END, START, StateGraph
 
 from packages.agents.ambiguity import audit_story_invest
 from packages.agents.generator import (
+    generate_generation_gaps,
     generate_manual_cases_from_plan,
     generate_tests_from_plan,
+    generation_status,
 )
 from packages.agents.healer import diagnose_and_propose_heal
 from packages.agents.llm_router import LLMRouter
@@ -78,6 +80,8 @@ class PipelineState(TypedDict, total=False):
     execution_results: list[dict]
     defect_drafts: list[dict]
     heal_proposals: list[dict]
+    generation_gaps: list[dict]
+    generation_status: str
     auto_synced_ids: list[str]
     status: str
     compact_execution_summary: list[dict[str, Any]]
@@ -334,9 +338,12 @@ def build_pipeline_graph(
         exploration = SiteExplorationReport.model_validate(exp_data) if exp_data else None
         manual = generate_manual_cases_from_plan(plan, exploration=exploration)
         proposals = generate_tests_from_plan(plan, steering=steering, exploration=exploration)
+        gaps = generate_generation_gaps(plan)
         return {
             "manual_cases": [m.model_dump() for m in manual],
             "proposals": [p.model_dump() for p in proposals],
+            "generation_gaps": [g.model_dump() for g in gaps],
+            "generation_status": generation_status(plan),
         }
 
     async def execute_5x5_node(state: PipelineState) -> dict:

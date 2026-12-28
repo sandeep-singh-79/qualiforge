@@ -6,6 +6,7 @@ from pathlib import Path
 
 from packages.agents.skill_loader import load_skill
 from packages.core.contracts import (
+    GenerationGap,
     HumanSteeringEvent,
     ManualTestCase,
     ManualTestStep,
@@ -31,7 +32,7 @@ def _validate_code(code: str) -> list[str]:
     return mod.validate_test_code(code)
 
 
-def _build_pytest_for_ac(ac_id: str, title: str) -> tuple[str, str]:
+def _build_pytest_for_ac(ac_id: str, title: str) -> tuple[str, str] | None:
     lower = title.lower()
     if "save20" in lower:
         code = (
@@ -79,43 +80,37 @@ def _build_pytest_for_ac(ac_id: str, title: str) -> tuple[str, str]:
             "    assert client.get('/api/orders').status_code == 401, 'Unauthenticated GET /api/orders should return 401'\n"
         )
         return "negative", code
-    code = (
-        "def test_catalog_available(client):\n"
-        "    res = client.get('/api/catalog')\n"
-        "    assert res.status_code == 200, f'Catalog failed: {res.status_code}'\n"
-        "    assert len(res.json()) >= 1, 'Catalog empty'\n"
-    )
-    return "functional", code
+    return None
 
 
-def _build_sql_test_for_ac(ac_id: str, title: str) -> str:
-    lower = title.lower()
-    if "only view their own orders" in lower or "orders" in lower:
-        return (
-            "def test_sql_orders_tenant_isolation(client, alice_headers):\n"
-            "    import sqlite3\n"
-            "    conn = sqlite3.connect(':memory:')\n"
-            "    conn.execute('CREATE TABLE orders (id TEXT PRIMARY KEY, owner TEXT NOT NULL, total_cents INTEGER NOT NULL CHECK (total_cents >= 0))')\n"
-            "    conn.execute(\"INSERT INTO orders VALUES ('ord-seed-bob', 'bob@example.com', 3000)\")\n"
-            "    rows = conn.execute(\"SELECT id, owner FROM orders WHERE owner = 'alice@example.com'\").fetchall()\n"
-            "    assert len(rows) == 0, f'SQL tenant isolation violated: {rows}'\n"
-            "    api_rows = client.get('/api/orders', headers=alice_headers).json()\n"
-            "    assert all(o['owner'] == 'alice@example.com' for o in api_rows), 'API vs SQL owner mismatch'\n"
-        )
-    return (
-        "def test_sql_order_total_and_uniqueness(client, alice_headers):\n"
-        "    import sqlite3\n"
-        "    client.post('/_admin/reset')\n"
-        "    client.post('/api/cart/items', json={'sku': 'sku-1', 'quantity': 1}, headers=alice_headers)\n"
-        "    client.post('/api/cart/coupon', json={'code': 'SAVE20'}, headers=alice_headers)\n"
-        "    order = client.post('/api/checkout', headers=alice_headers).json()\n"
-        "    conn = sqlite3.connect(':memory:')\n"
-        "    conn.execute('CREATE TABLE orders (id TEXT PRIMARY KEY, owner TEXT NOT NULL, total_cents INTEGER NOT NULL)')\n"
-        "    conn.execute('INSERT INTO orders VALUES (?, ?, ?)', (order['id'], order['owner'], order['total_cents']))\n"
-        "    row = conn.execute('SELECT total_cents, COUNT(*) FROM orders WHERE id = ? GROUP BY id', (order['id'],)).fetchone()\n"
-        "    assert row is not None and row[1] == 1 and row[0] == 4000, f'SQL persistence/total_cents check failed: {row}'\n"
-    )
+class GenerationPayloadError(ValueError):
+    """Raised when a risk plan has a criterion that cannot be generated from."""
 
+
+SQL_GAP_REASON = "No script generated: no database source configured."
+API_GAP_REASON = "No script generated: no grounded template matches this criterion."
+
+
+def _validate_plan_items(plan: RiskTestPlan) -> None:
+    for idx, item in enumerate(plan.items, start=1):
+        if not item.ac_id.strip() or not item.title.strip():
+            raise GenerationPayloadError(f"Invalid generation payload: criterion {idx} needs an ac_id and a title.")
+
+
+def generation_status(plan: RiskTestPlan) -> str:
+    return "completed" if plan.items else "no_criteria"
+
+
+def generate_generation_gaps(plan: RiskTestPlan) -> list[GenerationGap]:
+    """Explicit gaps for criteria that produce no script. Gaps never count as coverage."""
+    _validate_plan_items(plan)
+    gaps: list[GenerationGap] = []
+    for item in plan.items:
+        if _build_pytest_for_ac(item.ac_id, item.title) is None:
+            gaps.append(GenerationGap(ac_id=item.ac_id, title=item.title, check_type="api", reason=API_GAP_REASON))
+        if "sql" in item.recommended_types:
+            gaps.append(GenerationGap(ac_id=item.ac_id, title=item.title, check_type="sql", reason=SQL_GAP_REASON))
+    return gaps
 
 def generate_manual_cases_from_plan(
     plan: RiskTestPlan,
@@ -131,8 +126,9 @@ def generate_manual_cases_from_plan(
 
     cases: list[ManualTestCase] = []
     for item in plan.items:
+        if _build_pytest_for_ac(item.ac_id, item.title) is None:
+            continue  # ungrounded criterion: reported as a generation gap, never as a manual case
         lower = item.title.lower()
-        sample_data = "email=alice@example.com, sku=sku-1"
         action_detail = f"Exercise flow for: {item.title}"
         if "save20" in lower:
             sample_data = "code=SAVE20, sku=sku-1 ($50)"
@@ -161,15 +157,6 @@ def generate_manual_cases_from_plan(
                 test_data=sample_data,
             ),
         ]
-        if "sql" in item.recommended_types:
-            steps.append(
-                ManualTestStep(
-                    step_number=3,
-                    action="Query orders/cart table in DB to verify persisted total_cents, owner, and zero duplicate rows.",
-                    expected_result="Database row matches UI/API output with valid constraints.",
-                    test_data="SELECT id, owner, total_cents FROM orders",
-                )
-            )
         cases.append(
             ManualTestCase(
                 ac_id=item.ac_id,
@@ -190,12 +177,19 @@ def generate_tests_from_plan(
     steering: HumanSteeringEvent | None = None,
     exploration: SiteExplorationReport | None = None,
 ) -> list[TestProposal]:
-    """Generate grounded, anti-weakening-validated TestProposals (API/UI/SQL) from RiskTestPlan."""
+    """Generate grounded, anti-weakening-validated TestProposals (API only) from RiskTestPlan.
+
+    Criteria without a grounded template produce no proposal; see generate_generation_gaps.
+    """
+    _validate_plan_items(plan)
     load_skill("playwright-test-generator")
     proposals: list[TestProposal] = []
 
     for item in plan.items:
-        technique, code = _build_pytest_for_ac(item.ac_id, item.title)
+        built = _build_pytest_for_ac(item.ac_id, item.title)
+        if built is None:
+            continue
+        technique, code = built
         violations = _validate_code(code)
         if violations:
             raise ValueError(f"Generated code for {item.ac_id} failed anti-weakening gate: {violations}")
@@ -212,24 +206,6 @@ def generate_tests_from_plan(
                 data_fixtures_required=["alice_headers"],
             )
         )
-        if "sql" in item.recommended_types:
-            sql_code = _build_sql_test_for_ac(item.ac_id, item.title)
-            sql_violations = _validate_code(sql_code)
-            if sql_violations:
-                raise ValueError(f"Generated SQL test for {item.ac_id} failed gate: {sql_violations}")
-            proposals.append(
-                TestProposal(
-                    ac_id=f"{item.ac_id}-SQL",
-                    title=f"[SQL] DB verification for: {item.title}",
-                    test_type="sql",
-                    technique="functional",
-                    priority=item.risk_tier if item.risk_tier in ("P0", "P1", "P2") else "P2",  # type: ignore[arg-type]
-                    tags=["@sql", "@db-integrity"],
-                    target_file_path=f"generated/test_{item.ac_id.lower().replace('-', '_')}_sql.py",
-                    code_diff=sql_code,
-                    data_fixtures_required=["alice_headers"],
-                )
-            )
 
     if steering and steering.edge_case_prompts:
         for idx, hint in enumerate(steering.edge_case_prompts, start=1):

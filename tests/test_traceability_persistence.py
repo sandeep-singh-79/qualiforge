@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from apps.api.main import create_api_app
@@ -37,8 +38,10 @@ def test_all_artifacts_persisted_in_traceability_across_restarts(tmp_path: Path)
     assert counts["requirements"] == 1
     assert counts["test_plans"] == 1
     assert counts["specs"] == 1
-    assert counts["tests"] >= 10  # Manual + API + SQL + Steered
-    assert counts["runs"] >= 6
+    body = res.json()
+    assert counts["tests"] == len(body["manual_cases"]) + len(body["proposals"])
+    assert counts["runs"] == len(body["execution_results"])
     assert counts["steering_events"] == 1
     assert any(t["test_type"] == "manual" for t in trace["tests"])
-    assert any(t["test_type"] == "sql" for t in trace["tests"])
+    assert not any(t["test_type"] == "sql" for t in trace["tests"])
+    assert [g["reason"] for g in body["generation_gaps"] if g["check_type"] == "sql"]

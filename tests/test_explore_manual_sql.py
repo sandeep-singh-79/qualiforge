@@ -47,7 +47,9 @@ async def test_pipeline_generates_manual_and_sql_cases(tmp_path: Path) -> None:
 
     assert len(out["exploration_report"]["ui_elements"]) >= 4
     assert len(out["manual_cases"]) >= 4
-    assert any("Query orders/cart table" in s["action"] for mc in out["manual_cases"] for s in mc["steps"])
-    sql_proposals = [p for p in out["proposals"] if p["test_type"] == "sql"]
-    assert len(sql_proposals) >= 3
+    assert not any("in DB" in s["action"] for mc in out["manual_cases"] for s in mc["steps"])
+    assert not [p for p in out["proposals"] if p["test_type"] == "sql"]
+    sql_reasons = {g["reason"] for g in out["generation_gaps"] if g["check_type"] == "sql"}
+    assert sql_reasons == {"No script generated: no database source configured."}
+    assert any(p["code_diff"].count("def test_orders_tenant_isolated") == 1 for p in out["proposals"])
     assert all(r["passed_count"] == 5 for r in out["execution_results"])

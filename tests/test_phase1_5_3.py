@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from apps.api.ext_router import sign_webhook_payload
@@ -93,4 +94,5 @@ def test_dashboard_overview_endpoint(tmp_path: Path) -> None:
     assert dash["release"]["decision"] == "Go"
     assert dash["flake_free_pct"] == 100.0
     assert dash["test_types"]["manual"] >= 4
-    assert dash["test_types"]["sql"] >= 3
+    assert dash["test_types"].get("sql", 0) == 0
+    assert dash["test_types"]["api"] >= 3

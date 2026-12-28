@@ -215,6 +215,14 @@ export type SprintReadiness = {
   }>;
 };
 
+export type GenerationGap = {
+  ac_id: string;
+  title: string;
+  check_type: "api" | "sql";
+  status: "not_generated";
+  reason: string;
+};
+
 export type PipelineResult = {
   run_id: string;
   jira_key: string;
@@ -293,6 +301,8 @@ export type PipelineResult = {
     rationale: string;
   }>;
   auto_synced_ids?: string[];
+  generation_gaps?: GenerationGap[];
+  generation_status?: "completed" | "no_criteria";
   autonomous_write_guard?: {
     mode: "hitl" | "autonomous";
     external_writes_enabled: boolean;
