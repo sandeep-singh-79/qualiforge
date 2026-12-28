@@ -4,11 +4,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from pathlib import Path
 import shutil
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +24,31 @@ from packages.core.safety import validate_target_url
 
 class PlaywrightUnavailableError(RuntimeError):
     """Raised when Playwright browser runtime is not installed."""
+
+
+MAX_A11Y_CRITICAL = 0
+MAX_A11Y_SERIOUS = 0
+
+
+def passes_ux_deep_gate(
+    flow_results: list[UxDeepFlowResult],
+    *,
+    max_critical: int = MAX_A11Y_CRITICAL,
+    max_serious: int = MAX_A11Y_SERIOUS,
+    require_keyboard_smoke: bool = True,
+) -> tuple[bool, int, int]:
+    all_violations = [v for f in flow_results for v in f.axe_violations]
+    critical_count = sum(1 for v in all_violations if v.impact == "critical")
+    serious_count = sum(1 for v in all_violations if v.impact == "serious")
+    keyboard_smoke_passed = any(f.keyboard_steps > 0 for f in flow_results)
+    passed = (
+        bool(flow_results)
+        and all(f.passed for f in flow_results)
+        and critical_count <= max_critical
+        and serious_count <= max_serious
+        and (keyboard_smoke_passed or not require_keyboard_smoke)
+    )
+    return passed, critical_count, serious_count
 
 
 def _find_free_port() -> int:
@@ -389,10 +414,7 @@ async def run_ux_deep_audit(
             fallback_server.should_exit = True
             fallback_thread.join(timeout=4.0)
 
-    all_violations = [v for f in flow_results for v in f.axe_violations]
-    critical_count = sum(1 for v in all_violations if v.impact == "critical")
-    serious_count = sum(1 for v in all_violations if v.impact == "serious")
-    overall_passed = bool(flow_results) and all(f.passed for f in flow_results) and critical_count == 0 and serious_count == 0
+    overall_passed, critical_count, serious_count = passes_ux_deep_gate(flow_results)
     summary_path = out_dir / "ux_deep_summary.json"
     screenshot_artifacts = [f.screenshot_path for f in flow_results if f.screenshot_path]
 
