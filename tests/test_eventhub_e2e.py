@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from fastapi.testclient import TestClient
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from apps.api.main import create_api_app
@@ -167,9 +168,13 @@ async def test_pr_impact_filtering_llm_tokens_requirements_and_drift_outbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from fastapi import FastAPI
+
     from packages.agents.graph import build_pipeline_graph
     from packages.agents.llm_router import LLMRouter
-    from packages.connectors.mock_adapters import MockJiraAdapter, MockTestManagementAdapter
+    from packages.connectors.mock_adapters import (
+        MockJiraAdapter,
+        MockTestManagementAdapter,
+    )
 
     # 1. Deterministic EventHub contract E2E check (never skips in CI)
     eh_mock = FastAPI()
@@ -232,6 +237,9 @@ async def test_pr_impact_filtering_llm_tokens_requirements_and_drift_outbox(
                 "jira_key": "EH-101",
                 "target_url": "http://localhost:8100",
                 "mode": "autonomous",
+                "autonomous_external_writes_enabled": True,
+                "autonomous_external_writes_verified": True,
+                "autonomous_verification_reasons": [],
                 "changed_files": ["non_matching_module.py"],
             },
             config={"configurable": {"thread_id": "run-auto"}},

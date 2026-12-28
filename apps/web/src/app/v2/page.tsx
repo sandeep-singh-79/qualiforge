@@ -102,6 +102,7 @@ export default function V2Page() {
   const [selectedKey, setSelectedKey] = useState("SHOP-101");
   const [selectedEnv, setSelectedEnv] = useState("local-sandbox");
   const [mode, setMode] = useState<"hitl" | "autonomous">("hitl");
+  const [autonomousWritesEnabled, setAutonomousWritesEnabled] = useState(false);
   const [includeNfr, setIncludeNfr] = useState(false);
   const [extraKeys, setExtraKeys] = useState("");
   const [edgeCaseHint, setEdgeCaseHint] = useState("");
@@ -135,6 +136,12 @@ export default function V2Page() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const loadQaBootstrap = useQaBootstrapLoaderWithSprints(API_BASE);
+  const handleModeChange = useCallback((nextMode: "hitl" | "autonomous") => {
+    setMode(nextMode);
+    if (nextMode !== "autonomous") {
+      setAutonomousWritesEnabled(false);
+    }
+  }, []);
 
   const loadBootstrap = useCallback(async () => {
     setErrorMsg("");
@@ -274,6 +281,7 @@ export default function V2Page() {
           jira_key: selectedKey,
           env_name: selectedEnv,
           mode,
+          autonomous_external_writes_enabled: mode === "autonomous" && autonomousWritesEnabled,
           include_nfr: includeNfr,
           steering,
         }),
@@ -363,7 +371,8 @@ export default function V2Page() {
       onSelectTab={setActiveTab}
       activeEnv={activeEnvObj}
       mode={mode}
-      onModeChange={setMode}
+      onModeChange={handleModeChange}
+      autonomousWritesEnabled={autonomousWritesEnabled}
       currentRunId={pipelineResult?.run_id}
       dashboardWindow={dashboardWindow}
       onWindowChange={setDashboardWindow}
@@ -371,6 +380,13 @@ export default function V2Page() {
       {errorMsg && (
         <div className="v2-card" role="alert" style={{ marginBottom: 14, borderColor: "#fecaca", background: "#fef2f2" }}>
           <span style={{ color: "var(--v2-danger)", fontSize: 13 }}>✕ {errorMsg}</span>
+        </div>
+      )}
+      {mode === "autonomous" && (
+        <div className="v2-card" role="status" aria-live="polite" tabIndex={0} style={{ marginBottom: 14, borderColor: "#f59e0b", background: "#fffbeb" }}>
+          <span style={{ color: "#92400e", fontSize: 13 }}>
+            Autonomous mode selected. External writes stay blocked until Enable autonomous external writes is enabled in Run Center.
+          </span>
         </div>
       )}
 
@@ -510,7 +526,9 @@ export default function V2Page() {
           selectedEnv={selectedEnv}
           onSelectEnv={setSelectedEnv}
           mode={mode}
-          onModeChange={setMode}
+          onModeChange={handleModeChange}
+          autonomousWritesEnabled={autonomousWritesEnabled}
+          onAutonomousWritesEnabledChange={setAutonomousWritesEnabled}
           includeNfr={includeNfr}
           onIncludeNfrChange={setIncludeNfr}
           extraKeys={extraKeys}

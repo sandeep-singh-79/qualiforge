@@ -17,6 +17,8 @@ export function V2RunCenterView({
   onSelectEnv,
   mode,
   onModeChange,
+  autonomousWritesEnabled,
+  onAutonomousWritesEnabledChange,
   includeNfr,
   onIncludeNfrChange,
   extraKeys,
@@ -38,6 +40,8 @@ export function V2RunCenterView({
   onSelectEnv: (e: string) => void;
   mode: "hitl" | "autonomous";
   onModeChange: (m: "hitl" | "autonomous") => void;
+  autonomousWritesEnabled: boolean;
+  onAutonomousWritesEnabledChange: (v: boolean) => void;
   includeNfr: boolean;
   onIncludeNfrChange: (v: boolean) => void;
   extraKeys: string;
@@ -138,6 +142,16 @@ export function V2RunCenterView({
                 <option value="autonomous">Autonomous (release_lead / admin)</option>
               </select>
             </label>
+            {mode === "autonomous" && (
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={autonomousWritesEnabled}
+                  onChange={(e) => onAutonomousWritesEnabledChange(e.target.checked)}
+                />
+                Enable autonomous external writes
+              </label>
+            )}
             <label style={{ display: "grid", gap: 4, fontSize: 12 }}>
               Extra Story IDs (comma-separated, optional)
               <input className="v2-input" value={extraKeys} onChange={(e) => onExtraKeysChange(e.target.value)} placeholder="e.g. SHOP-100" />

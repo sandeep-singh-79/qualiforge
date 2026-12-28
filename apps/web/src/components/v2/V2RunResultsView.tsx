@@ -51,6 +51,16 @@ export function V2RunResultsView({
         <div className="v2-card"><div className="v2-kpi-label">Heal Proposals</div><div className="v2-kpi-value">{heals.length}</div></div>
         <div className="v2-card"><div className="v2-kpi-label">Tests Executed</div><div className="v2-kpi-value">{execResults.length}</div></div>
       </div>
+      {pipelineResult?.autonomous_write_guard?.mode === "autonomous" && !pipelineResult.autonomous_write_guard.external_writes_verified && (
+        <div className="v2-card" role="status" aria-live="polite" tabIndex={0} style={{ marginBottom: 14, borderColor: "#f59e0b", background: "#fffbeb" }}>
+          <span style={{ color: "#92400e", fontSize: 13 }}>
+            Autonomous run completed with external writes blocked. No external systems were updated.
+            {pipelineResult.autonomous_write_guard.reasons && pipelineResult.autonomous_write_guard.reasons.length > 0 && (
+              <> Reasons: {pipelineResult.autonomous_write_guard.reasons.join(", ")}.</>
+            )}
+          </span>
+        </div>
+      )}
 
       <div className="v2-card" style={{ marginBottom: 14 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>

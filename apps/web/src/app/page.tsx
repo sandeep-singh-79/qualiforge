@@ -46,6 +46,7 @@ export default function HomePage() {
   const [issues, setIssues] = useState<JiraIssue[]>([]);
   const [selectedKey, setSelectedKey] = useState("SHOP-101");
   const [execMode, setExecMode] = useState<"hitl" | "autonomous">("hitl");
+  const [autonomousWritesEnabled, setAutonomousWritesEnabled] = useState(false);
   const [includeNfr, setIncludeNfr] = useState(false);
   const [selectedEnv, setSelectedEnv] = useState("local-sandbox");
   const [targetUrl, setTargetUrl] = useState("http://localhost:8100");
@@ -200,7 +201,15 @@ export default function HomePage() {
       const data = await apiRequest<PipelineResult>(`${API_BASE}/api/pipeline/run`, {
         method: "POST",
         timeoutMs: 30000,
-        body: JSON.stringify({ jira_key: selectedKey, target_url: targetUrl, env_name: selectedEnv || null, mode: execMode, include_nfr: includeNfr, steering }),
+        body: JSON.stringify({
+          jira_key: selectedKey,
+          target_url: targetUrl,
+          env_name: selectedEnv || null,
+          mode: execMode,
+          autonomous_external_writes_enabled: execMode === "autonomous" && autonomousWritesEnabled,
+          include_nfr: includeNfr,
+          steering,
+        }),
       });
       setResult(data);
       if (data.nfr_report) setNfrReport(data.nfr_report);
@@ -409,6 +418,16 @@ export default function HomePage() {
             </button>
           </div>
         )}
+        {execMode === "autonomous" && (
+          <div
+            role="status"
+            aria-live="polite"
+            tabIndex={0}
+            style={{ ...cardStyle, marginBottom: 8, borderColor: "#f59e0b", background: "#2b1907", color: "#fde68a", padding: "10px 12px" }}
+          >
+            Autonomous mode is selected. External writes stay blocked until Enable autonomous external writes is checked.
+          </div>
+        )}
 
         {activeTab === "dashboard" && (
           <DashboardView
@@ -547,7 +566,7 @@ export default function HomePage() {
               })}
             </nav>
             <p style={{ marginTop: -8, marginBottom: 14, color: "#94a3b8", fontSize: 12 }}>
-              Manual mode: open any stage directly. Use "Run Verification Pipeline" from any stage when refreshed artifacts are needed.
+              Manual mode: open any stage directly. Use &quot;Run Verification Pipeline&quot; from any stage when refreshed artifacts are needed.
             </p>
 
             {wizardStage === "scope" && (
@@ -623,11 +642,27 @@ export default function HomePage() {
                   )}
                   <label style={{ fontSize: 13 }}>
                     Execution Mode
-                    <select value={execMode} onChange={(e) => setExecMode(e.target.value as "hitl" | "autonomous")} style={{ ...inputStyle, width: "100%", marginTop: 4 }}>
+                    <select
+                      value={execMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as "hitl" | "autonomous";
+                        setExecMode(nextMode);
+                        if (nextMode !== "autonomous") {
+                          setAutonomousWritesEnabled(false);
+                        }
+                      }}
+                      style={{ ...inputStyle, width: "100%", marginTop: 4 }}
+                    >
                       <option value="hitl">HITL-Guided (Impactful Checkpoints)</option>
                       <option value="autonomous">Autonomous (Least Human Oversight)</option>
                     </select>
                   </label>
+                  {execMode === "autonomous" && (
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, gridColumn: "1 / -1" }}>
+                      <input type="checkbox" checked={autonomousWritesEnabled} onChange={(e) => setAutonomousWritesEnabled(e.target.checked)} />
+                      Enable autonomous external writes (release_lead/admin only)
+                    </label>
+                  )}
                   <label style={{ fontSize: 13 }}>
                     Steer: Extra Story IDs (optional)
                     <input value={extraKeys} onChange={(e) => setExtraKeys(e.target.value)} style={{ ...inputStyle, width: "100%", marginTop: 4 }} />
@@ -936,6 +971,14 @@ export default function HomePage() {
                     {result.auto_synced_ids && result.auto_synced_ids.length > 0 && (
                       <div role="status" aria-live="polite" style={{ marginTop: 12, padding: 10, background: "#052e16", border: "1px solid #22c55e", borderRadius: 8, fontSize: 13, color: "#4ade80" }}>
                         ✓ Autonomous Mode synced {result.auto_synced_ids.length} item(s): {result.auto_synced_ids.join(", ")}
+                      </div>
+                    )}
+                    {result.autonomous_write_guard?.mode === "autonomous" && !result.autonomous_write_guard.external_writes_verified && (
+                      <div role="status" aria-live="polite" style={{ marginTop: 12, padding: 10, background: "#2b1907", border: "1px solid #f59e0b", borderRadius: 8, fontSize: 13, color: "#fde68a" }}>
+                        Autonomous run completed with external writes blocked. No external systems were updated.
+                        {result.autonomous_write_guard.reasons && result.autonomous_write_guard.reasons.length > 0 && (
+                          <span> Reasons: {result.autonomous_write_guard.reasons.join(", ")}</span>
+                        )}
                       </div>
                     )}
                   </>

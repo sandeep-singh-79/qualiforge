@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from apps.api.ext_router import create_extension_router
@@ -25,7 +25,6 @@ from packages.agents.campaign_runner import (
     serialize_campaign_definition,
     serialize_campaign_run,
 )
-from packages.agents.shadow_replay import classify_shadow_replay
 from packages.agents.chatops import parse_chatops_command
 from packages.agents.closed_loop import analyze_escaped_defect, detect_spec_drift
 from packages.agents.graph import build_pipeline_graph
@@ -37,12 +36,20 @@ from packages.agents.optimizer import (
 )
 from packages.agents.release_publisher import publish_release_briefing
 from packages.agents.release_readiness import evaluate_release_readiness
-from packages.agents.skill_graph import build_live_worker_executor, build_skill_router_graph
+from packages.agents.shadow_replay import classify_shadow_replay
+from packages.agents.skill_graph import (
+    build_live_worker_executor,
+    build_skill_router_graph,
+)
 from packages.agents.skill_loader import load_skill_registry
 from packages.agents.story_splitter import propose_story_split
 from packages.connectors import load_openapi_from_url, parse_openapi_spec
 from packages.connectors.factory import build_connectors, build_extended_connectors
-from packages.core.code_graph import CodeGraphQueryError, CodeGraphRefreshError, query_code_graph
+from packages.core.code_graph import (
+    CodeGraphQueryError,
+    CodeGraphRefreshError,
+    query_code_graph,
+)
 from packages.core.contracts import (
     CircuitBreakerConfig,
     DefectDraft,
@@ -50,11 +57,18 @@ from packages.core.contracts import (
     HardeningConfig,
     HumanSteeringEvent,
     NfrSuiteReport,
+    PipelineRunRequest,
     ReleaseWaiver,
     SubagentTask,
 )
 from packages.core.dashboard import build_dashboard_payload, compute_sprint_readiness
-from packages.core.db import ConcurrencyConflictError, get_engine, init_db, update_with_occ, sqlcipher_runtime_available
+from packages.core.db import (
+    ConcurrencyConflictError,
+    get_engine,
+    init_db,
+    sqlcipher_runtime_available,
+    update_with_occ,
+)
 from packages.core.environments import (
     delete_environment,
     get_environment,
@@ -62,9 +76,20 @@ from packages.core.environments import (
     set_default_environment,
     upsert_environment,
 )
-from packages.core.models import CampaignDefinition, CampaignRun, DefectDraftItem, Requirement
+from packages.core.hardening import HardeningStore
+from packages.core.models import (
+    CampaignDefinition,
+    CampaignRun,
+    DefectDraftItem,
+    Requirement,
+)
 from packages.core.openapi_diff import run_openapi_breaking_gate
-from packages.core.outbox import build_idempotency_key, enqueue_sync, flush_outbox, replay_dead_letter_outbox
+from packages.core.outbox import (
+    build_idempotency_key,
+    enqueue_sync,
+    flush_outbox,
+    replay_dead_letter_outbox,
+)
 from packages.core.planning_memory import (
     REJECTION_TAGS,
     get_execution_plan,
@@ -76,12 +101,9 @@ from packages.core.planning_memory import (
     record_learning_candidate,
     upsert_execution_plan,
 )
-from packages.runners.explorer import discover_target_profile
-from packages.core.retention import enforce_artifact_retention
-from packages.core.tdm import generate_fixtures_for_story, get_auth_persona_pool, reset_tdm_target
-from packages.core.tdm_leases import checkout_tdm_lease, list_tdm_leases, release_tdm_lease
 from packages.core.preflight import run_preflight_canary
 from packages.core.rbac import require_permission
+from packages.core.retention import enforce_artifact_retention
 from packages.core.safety import (
     TargetNotAllowedError,
     presidio_analyzer_available,
@@ -91,7 +113,16 @@ from packages.core.safety import (
     validate_target_url,
 )
 from packages.core.secrets import SecretStore
-from packages.core.hardening import HardeningStore
+from packages.core.tdm import (
+    generate_fixtures_for_story,
+    get_auth_persona_pool,
+    reset_tdm_target,
+)
+from packages.core.tdm_leases import (
+    checkout_tdm_lease,
+    list_tdm_leases,
+    release_tdm_lease,
+)
 from packages.core.traceability import (
     apply_performance_baseline,
     get_latest_nfr_report,
@@ -102,11 +133,16 @@ from packages.core.traceability import (
     save_nfr_report,
     save_subagent_trace,
 )
-from packages.nfr.importers import import_jmeter_results, import_k6_summary, import_sarif_report
+from packages.nfr.importers import (
+    import_jmeter_results,
+    import_k6_summary,
+    import_sarif_report,
+)
 from packages.nfr.performance_worker import har_to_k6_script, run_performance_probe
 from packages.nfr.security_worker import run_security_scan
 from packages.nfr.ux_deep_worker import PlaywrightUnavailableError, run_ux_deep_audit
 from packages.nfr.ux_worker import run_ux_audit
+from packages.runners.explorer import discover_target_profile
 
 
 def _load_sandbox_app():
@@ -130,14 +166,8 @@ class IntegrationCredsRequest(BaseModel):
     token: str = ""
 
 
-class RunRequest(BaseModel):
-    jira_key: str = "SHOP-101"
-    target_url: str | None = None
-    env_name: str | None = None
-    mode: str = "hitl"
-    include_nfr: bool = False
-    nfr_workers: list[str] = Field(default_factory=lambda: ["security", "performance", "usability"])
-    steering: HumanSteeringEvent | None = None
+class RunRequest(PipelineRunRequest):
+    pass
 
 
 class DefectDecisionRequest(BaseModel):
@@ -783,6 +813,21 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             target_url=resolved_target_url,
             fallback_app=sandbox_app,
         )
+        breaker_cfg = router.get_circuit_breakers()
+        autonomous_verification_reasons: list[str] = []
+        autonomous_writes_verified = False
+        if req.mode == "autonomous":
+            if not req.autonomous_external_writes_enabled:
+                autonomous_verification_reasons.append("autonomous_external_writes_disabled")
+            if actor_role not in {"release_lead", "admin"}:
+                autonomous_verification_reasons.append("actor_role_not_permitted")
+            if preflight.get("status") != "ok":
+                autonomous_verification_reasons.append("preflight_failed")
+            if openapi_gate.get("status") == "blocked":
+                autonomous_verification_reasons.append("openapi_gate_blocked")
+            if breaker_cfg.require_hitl_on_sync:
+                autonomous_verification_reasons.append("require_hitl_on_sync_enabled")
+            autonomous_writes_verified = len(autonomous_verification_reasons) == 0
         if openapi_gate["status"] == "blocked":
             blocked = {
                 "run_id": run_id,
@@ -794,6 +839,13 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 "reason": openapi_gate["reason"],
                 "preflight": preflight,
                 "openapi_gate": openapi_gate,
+                "autonomous_write_guard": {
+                    "mode": req.mode,
+                    "external_writes_enabled": bool(req.autonomous_external_writes_enabled),
+                    "external_writes_verified": autonomous_writes_verified,
+                    "external_writes_performed": False,
+                    "reasons": autonomous_verification_reasons,
+                },
                 "defect_drafts": [],
                 "execution_results": [],
             }
@@ -867,6 +919,9 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                     "env_name": resolved_env_name,
                     "feature_flags": resolved_flags,
                     "mode": req.mode,
+                    "autonomous_external_writes_enabled": req.autonomous_external_writes_enabled,
+                    "autonomous_external_writes_verified": autonomous_writes_verified,
+                    "autonomous_verification_reasons": autonomous_verification_reasons,
                     "steering": req.steering.model_dump() if req.steering else None,
                 },
                 config={"configurable": {"thread_id": run_id}},
@@ -908,6 +963,20 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             rationale="Pipeline run completed and persisted.",
             owner="system",
         )
+        if req.mode == "autonomous":
+            guard = out.get("autonomous_write_guard") or {}
+            reasons = guard.get("reasons") or []
+            log_decision(
+                engine,
+                run_id=run_id,
+                jira_key=req.jira_key,
+                commit_sha=out.get("commit_sha", "local"),
+                category="autonomous_write_guard",
+                decision="verified" if guard.get("external_writes_verified") else "blocked",
+                rationale="Autonomous external write verification gate evaluated.",
+                owner="system",
+                alternatives=[str(r) for r in reasons],
+            )
 
         if req.include_nfr and out.get("status") != "needs_po_clarification":
             selected = _validate_nfr_workers(req.nfr_workers)
@@ -965,6 +1034,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
             target_url=prev["target_url"],
             env_name=prev_env if prev_env and prev_env != "custom" else None,
             mode=prev.get("mode", "hitl"),
+            autonomous_external_writes_enabled=bool(prev.get("autonomous_external_writes_enabled")),
             include_nfr=bool(prev.get("nfr_report")),
             nfr_workers=prev.get("nfr_workers", ["security", "performance", "usability"]),
             steering=steering,
@@ -1007,6 +1077,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
         for draft in run_data.get("defect_drafts", []):
             if draft["idempotency_key"] == idempotency_key:
                 from sqlmodel import Session, select
+
                 from packages.core.models import Defect
 
                 # 1) Enforce OCC BEFORE any external/persistent side effects
@@ -1101,6 +1172,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 actual_ver = int(heal.get("version", 1))
                 if req.expected_version is not None and int(req.expected_version) != actual_ver:
                     from sqlmodel import Session
+
                     from packages.core.models import ConcurrencyEventRow
 
                     with Session(engine) as session:
@@ -1152,7 +1224,14 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     @api.get("/api/defects", dependencies=[Depends(require_permission("read"))])
     def list_defects(jira_key: str | None = None) -> dict:
         from sqlmodel import Session, select
-        from packages.core.models import Defect, Requirement, SyncOutbox, TestCase, TestRun
+
+        from packages.core.models import (
+            Defect,
+            Requirement,
+            SyncOutbox,
+            TestCase,
+            TestRun,
+        )
 
         with Session(engine) as session:
             drafts_q = select(DefectDraftItem).order_by(DefectDraftItem.updated_at.desc())
@@ -1267,6 +1346,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     @api.post("/api/defects/drafts/{draft_id}/log", dependencies=[Depends(require_permission("approve_defect"))])
     async def log_defect_draft(draft_id: str, req: DefectDraftLogRequest) -> dict:
         from sqlmodel import Session, select
+
         from packages.core.models import SyncOutbox
 
         draft_payload: dict[str, Any] | None = None
@@ -1611,7 +1691,6 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     @api.post("/api/nfr/ux-deep/run", dependencies=[Depends(require_permission("run_pipeline"))])
     async def run_ux_deep_endpoint(req: UxDeepRunRequest) -> dict:
         flows = _validate_ux_deep_flows(req.flows)
-        env_health_path: str | None = None
         if req.env_name:
             env = get_environment(engine, req.env_name)
             if env is None:
@@ -1623,8 +1702,6 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
                 )
             resolved_env_name = env.name
             resolved_target_url = env.base_url
-            if env.health_path and env.health_path != "/health":
-                env_health_path = env.health_path
             resolved_is_prod = bool(env.is_prod)
         elif req.target_url:
             resolved_env_name = "custom"
@@ -1897,6 +1974,7 @@ def create_api_app(root_dir: Path | None = None) -> FastAPI:
     @api.get("/api/admin/outbox", dependencies=[Depends(require_permission("read"))])
     def list_outbox_items(status_filter: str | None = None) -> list[dict]:
         from sqlmodel import Session, select
+
         from packages.core.models import SyncOutbox
 
         with Session(engine) as session:

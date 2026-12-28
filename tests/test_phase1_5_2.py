@@ -121,7 +121,15 @@ async def test_autonomous_mode_auto_syncs_verified_items(tmp_path: Path) -> None
     graph = build_pipeline_graph(jira, tm, app, checkpoint_db_path=tmp_path / "cp.db", artifact_root=tmp_path / "art")
     try:
         out = await graph.ainvoke(
-            {"run_id": "run-auto", "jira_key": "SHOP-101", "target_url": "http://localhost:8100", "mode": "autonomous"},
+            {
+                "run_id": "run-auto",
+                "jira_key": "SHOP-101",
+                "target_url": "http://localhost:8100",
+                "mode": "autonomous",
+                "autonomous_external_writes_enabled": True,
+                "autonomous_external_writes_verified": True,
+                "autonomous_verification_reasons": [],
+            },
             config={"configurable": {"thread_id": "t-auto"}},
         )
     finally:
@@ -131,3 +139,27 @@ async def test_autonomous_mode_auto_syncs_verified_items(tmp_path: Path) -> None
     assert len(out["auto_synced_ids"]) >= 5
     assert len(tm.plans) == 1
     assert len(tm.cases) >= 4
+
+
+@pytest.mark.asyncio
+async def test_autonomous_mode_defaults_to_no_external_writes(tmp_path: Path) -> None:
+    app = _load_sandbox_app()
+    jira = MockJiraAdapter()
+    tm = MockTestManagementAdapter()
+    graph = build_pipeline_graph(jira, tm, app, checkpoint_db_path=tmp_path / "cp.db", artifact_root=tmp_path / "art")
+    try:
+        out = await graph.ainvoke(
+            {"run_id": "run-auto-guarded", "jira_key": "SHOP-101", "target_url": "http://localhost:8100", "mode": "autonomous"},
+            config={"configurable": {"thread_id": "t-auto-guarded"}},
+        )
+    finally:
+        await graph.checkpointer.conn.close()
+
+    assert out["status"] in {"awaiting_sync_hitl", "completed"}
+    assert out["auto_synced_ids"] == []
+    assert out["autonomous_write_guard"]["external_writes_enabled"] is False
+    assert out["autonomous_write_guard"]["external_writes_verified"] is False
+    assert out["autonomous_write_guard"]["external_writes_performed"] is False
+    assert "autonomous_external_writes_disabled" in out["autonomous_write_guard"]["reasons"]
+    assert len(tm.plans) == 0
+    assert len(tm.cases) == 0

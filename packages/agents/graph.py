@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import ast
-import aiosqlite
 import json
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from packages.agents.ambiguity import audit_story_invest
-from packages.agents.generator import generate_manual_cases_from_plan, generate_tests_from_plan
+from packages.agents.generator import (
+    generate_manual_cases_from_plan,
+    generate_tests_from_plan,
+)
 from packages.agents.healer import diagnose_and_propose_heal
 from packages.agents.llm_router import LLMRouter
 from packages.agents.planner import build_risk_test_plan
@@ -21,9 +24,17 @@ from packages.agents.skill_loader import load_skill
 from packages.agents.triage import cluster_and_draft_defects
 from packages.connectors.protocols import IssueTrackerProtocol, TestManagementProtocol
 from packages.core.code_graph import query_code_graph
-from packages.core.contracts import DefectDraft, ExecutionResult, HumanSteeringEvent, RiskTestPlan, SiteExplorationReport, TestProposal
+from packages.core.contracts import (
+    DefectDraft,
+    ExecutionResult,
+    HumanSteeringEvent,
+    RiskTestPlan,
+    SiteExplorationReport,
+    TestProposal,
+)
 from packages.core.db import get_engine, init_db
 from packages.core.outbox import enqueue_sync, flush_outbox
+from packages.core.planning_memory import log_decision
 from packages.core.safety import validate_target_url
 from packages.runners.explorer import explore_site
 from packages.runners.flake_runner import run_proposals_5x5
@@ -47,6 +58,9 @@ class PipelineState(TypedDict, total=False):
     env_name: str
     feature_flags: dict[str, bool]
     mode: Literal["hitl", "autonomous"]
+    autonomous_external_writes_enabled: bool
+    autonomous_external_writes_verified: bool
+    autonomous_verification_reasons: list[str]
     issue: dict
     delivered_issues: list[dict]
     ambiguity_report: dict | None
@@ -68,6 +82,7 @@ class PipelineState(TypedDict, total=False):
     status: str
     compact_execution_summary: list[dict[str, Any]]
     compact_defect_summary: list[dict[str, Any]]
+    autonomous_write_guard: dict[str, Any]
     stage_budget_events: list[dict[str, Any]]
 
 
@@ -365,9 +380,37 @@ def build_pipeline_graph(
 
         auto_synced: list[str] = []
         mode = state.get("mode", "hitl")
-        if mode == "autonomous":
+        autonomous_writes_enabled = bool(state.get("autonomous_external_writes_enabled", False))
+        autonomous_writes_verified = bool(state.get("autonomous_external_writes_verified", False))
+        verification_reasons = [str(r) for r in state.get("autonomous_verification_reasons", [])]
+        autonomous_write_guard = {
+            "mode": mode,
+            "external_writes_enabled": autonomous_writes_enabled,
+            "external_writes_verified": autonomous_writes_verified,
+            "external_writes_performed": False,
+            "reasons": verification_reasons,
+        }
+        writes_attempted = False
+
+        def _audit_autonomous_write(decision: str, rationale: str, alternatives: list[str] | None = None) -> None:
+            if engine is None:
+                return
+            log_decision(
+                engine,
+                run_id=state["run_id"],
+                jira_key=state["jira_key"],
+                commit_sha=state.get("commit_sha", "local"),
+                category="autonomous_write",
+                decision=decision,
+                rationale=rationale,
+                owner="system",
+                alternatives=alternatives or [],
+            )
+
+        if mode == "autonomous" and autonomous_writes_enabled and autonomous_writes_verified:
             plan = RiskTestPlan.model_validate(state["risk_plan"])
             plan_idem = f"auto-plan-{plan.plan_id}"
+            writes_attempted = True
             if engine is not None:
                 enqueue_sync(engine, plan_idem, "testrail", "upsert_test_plan", plan.model_dump())
                 res_plan = await flush_outbox(
@@ -377,8 +420,24 @@ def build_pipeline_graph(
                 )
                 if res_plan and res_plan[0].get("external_id"):
                     auto_synced.append(str(res_plan[0]["external_id"]))
+                    _audit_autonomous_write(
+                        "upsert_test_plan:synced",
+                        "Autonomous test plan synced to external test management system.",
+                        [f"idempotency_key={plan_idem}", f"external_id={res_plan[0]['external_id']}"],
+                    )
+                else:
+                    _audit_autonomous_write(
+                        "upsert_test_plan:attempted",
+                        "Autonomous test plan write attempted; connector returned no external id.",
+                        [f"idempotency_key={plan_idem}"],
+                    )
             else:
                 auto_synced.append(await tm.upsert_test_plan(plan, plan_idem))
+                _audit_autonomous_write(
+                    "upsert_test_plan:synced",
+                    "Autonomous test plan synced via direct adapter call.",
+                    [f"idempotency_key={plan_idem}"],
+                )
 
             proposals_by_id = {p.ac_id: p for p in proposals}
             for res in results:
@@ -387,6 +446,7 @@ def build_pipeline_graph(
                     continue
                 if res.passed_count == res.total_runs:
                     case_idem = f"auto-case-{prop.ac_id}"
+                    writes_attempted = True
                     if engine is not None:
                         enqueue_sync(engine, case_idem, "testrail", "upsert_case", prop.model_dump())
                         res_case = await flush_outbox(
@@ -396,11 +456,28 @@ def build_pipeline_graph(
                         )
                         if res_case and res_case[0].get("external_id"):
                             auto_synced.append(str(res_case[0]["external_id"]))
+                            _audit_autonomous_write(
+                                "upsert_case:synced",
+                                "Autonomous test case synced to external test management system.",
+                                [f"idempotency_key={case_idem}", f"ac_id={prop.ac_id}", f"external_id={res_case[0]['external_id']}"],
+                            )
+                        else:
+                            _audit_autonomous_write(
+                                "upsert_case:attempted",
+                                "Autonomous test case write attempted; connector returned no external id.",
+                                [f"idempotency_key={case_idem}", f"ac_id={prop.ac_id}"],
+                            )
                     else:
                         auto_synced.append(await tm.upsert_case(prop, case_idem))
+                        _audit_autonomous_write(
+                            "upsert_case:synced",
+                            "Autonomous test case synced via direct adapter call.",
+                            [f"idempotency_key={case_idem}", f"ac_id={prop.ac_id}"],
+                        )
 
             for d in drafts:
                 d.approval_status = "synced"
+                writes_attempted = True
                 if engine is not None:
                     enqueue_sync(engine, d.idempotency_key, "jira", "create_defect", d.model_dump())
                     res_def = await flush_outbox(
@@ -410,9 +487,40 @@ def build_pipeline_graph(
                     )
                     if res_def and res_def[0].get("external_id"):
                         auto_synced.append(str(res_def[0]["external_id"]))
+                        _audit_autonomous_write(
+                            "create_defect:synced",
+                            "Autonomous defect synced to external issue tracker.",
+                            [f"idempotency_key={d.idempotency_key}", f"external_id={res_def[0]['external_id']}"],
+                        )
+                    else:
+                        _audit_autonomous_write(
+                            "create_defect:attempted",
+                            "Autonomous defect write attempted; connector returned no external id.",
+                            [f"idempotency_key={d.idempotency_key}"],
+                        )
                 else:
                     auto_synced.append(await jira.create_defect(d))
+                    _audit_autonomous_write(
+                        "create_defect:synced",
+                        "Autonomous defect synced via direct adapter call.",
+                        [f"idempotency_key={d.idempotency_key}"],
+                    )
+            if not writes_attempted:
+                _audit_autonomous_write(
+                    "no_op",
+                    "Autonomous writes verified and enabled, but no proposals or defects qualified for external sync.",
+                )
+            autonomous_write_guard["external_writes_performed"] = writes_attempted
             final_status = "autonomous_completed"
+        elif mode == "autonomous":
+            if not autonomous_writes_enabled and "autonomous_external_writes_disabled" not in verification_reasons:
+                autonomous_write_guard["reasons"].append("autonomous_external_writes_disabled")
+            _audit_autonomous_write(
+                "blocked",
+                "Autonomous external writes blocked by verification gate.",
+                [str(r) for r in autonomous_write_guard.get("reasons", [])],
+            )
+            final_status = "awaiting_sync_hitl" if drafts else "completed"
         else:
             final_status = "awaiting_sync_hitl" if drafts else "completed"
 
@@ -432,6 +540,7 @@ def build_pipeline_graph(
             "compact_execution_summary": compact_exec,
             "compact_defect_summary": compact_defects,
             "auto_synced_ids": auto_synced,
+            "autonomous_write_guard": autonomous_write_guard,
             "status": final_status,
         }
 

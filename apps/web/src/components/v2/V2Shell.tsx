@@ -64,6 +64,7 @@ export function V2Shell({
   activeEnv,
   mode,
   onModeChange,
+  autonomousWritesEnabled,
   currentRunId,
   dashboardWindow,
   onWindowChange,
@@ -74,6 +75,7 @@ export function V2Shell({
   activeEnv?: EnvironmentProfile | null;
   mode: "hitl" | "autonomous";
   onModeChange: (m: "hitl" | "autonomous") => void;
+  autonomousWritesEnabled: boolean;
   currentRunId?: string | null;
   dashboardWindow: "all" | "24h" | "7d";
   onWindowChange: (w: "all" | "24h" | "7d") => void;
@@ -139,6 +141,11 @@ export function V2Shell({
                 <option value="autonomous">Autonomous</option>
               </select>
             </label>
+            {mode === "autonomous" && (
+              <span className={`v2-chip ${autonomousWritesEnabled ? "danger" : "blue"}`}>
+                writes: {autonomousWritesEnabled ? "enabled" : "disabled"}
+              </span>
+            )}
             {currentRunId && (
               <button
                 type="button"
