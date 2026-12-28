@@ -383,7 +383,7 @@ export default function HomePage() {
                 textAlign: "left",
               }}
             >
-              <span style={{ fontSize: 12, fontWeight: 700, opacity: 0.9 }}>{item.short}</span>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>{item.short}</span>
               {!sidebarCollapsed && <span>{item.label}</span>}
             </button>
           );

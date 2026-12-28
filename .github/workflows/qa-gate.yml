@@ -97,6 +97,7 @@ jobs:
         run: |
           pytest -v tests/test_phase2_1_nfr.py -k "ux_deep_endpoint_and_gate_behavior"
           pytest -v tests/test_ux_deep_gate_policy.py
+          pytest -v tests/test_ui_a11y_routes.py
       - name: Run Tier-1 mutation eval, router eval & CI PR report
         run: |
           python -m packages.cli.main eval
