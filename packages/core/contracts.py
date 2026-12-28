@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -150,6 +151,25 @@ class HumanSteeringEvent(BaseModel):
     feature_flag_overrides: dict[str, bool] = Field(default_factory=dict)
     note: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class PipelineRunRequest(BaseModel):
+    jira_key: str = Field(default="SHOP-101", pattern=r"^[A-Z]+-\d+$")
+    target_url: str | None = None
+    env_name: str | None = None
+    mode: Literal["hitl", "autonomous"] = "hitl"
+    autonomous_external_writes_enabled: bool = False
+    include_nfr: bool = False
+    nfr_workers: list[str] = Field(default_factory=lambda: ["security", "performance", "usability"])
+    steering: HumanSteeringEvent | None = None
+
+
+class AutonomousWriteGuard(BaseModel):
+    mode: Literal["hitl", "autonomous"]
+    external_writes_enabled: bool
+    external_writes_verified: bool
+    external_writes_performed: bool
+    reasons: list[str] = Field(default_factory=list)
 
 
 class ReleaseWaiver(BaseModel):

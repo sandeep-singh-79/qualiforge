@@ -293,6 +293,13 @@ export type PipelineResult = {
     rationale: string;
   }>;
   auto_synced_ids?: string[];
+  autonomous_write_guard?: {
+    mode: "hitl" | "autonomous";
+    external_writes_enabled: boolean;
+    external_writes_verified: boolean;
+    external_writes_performed: boolean;
+    reasons?: string[];
+  };
   nfr_report?: NfrSuiteReport | null;
 };
 
