@@ -141,6 +141,7 @@ export function TraceabilityView({
                     col.items.slice(0, 5).map((item, i) => (
                       <button
                         key={i}
+                        aria-label={`Traceability node ${item.detail.kind} ${item.detail.title}`}
                         onClick={() => setSelectedNode(item.detail)}
                         style={{ display: "block", width: "100%", textAlign: "left", background: "#131a2e", color: "#e2e8f0", border: "1px solid #1e293b", borderRadius: 6, padding: "6px 8px", fontSize: 11, marginBottom: 6 }}
                       >

@@ -1,9 +1,7 @@
-import httpx
-import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import app
-
+from tests.ui_runtime import require_ui_runtime
 
 ALLOWED_PLANNING_STEP_STATES = {
     "pending",
@@ -42,15 +40,7 @@ def test_planning_step_state_vocabulary_contract() -> None:
 
 
 def test_v2_ui_navigation_and_context_bar() -> None:
-    try:
-        ui_up = httpx.get("http://127.0.0.1:3000/v2", timeout=2.0, trust_env=False).status_code == 200
-        be_up = httpx.get("http://127.0.0.1:8000/api/health", timeout=2.0, trust_env=False).status_code == 200
-    except httpx.HTTPError:
-        ui_up = False
-        be_up = False
-
-    if not (ui_up and be_up):
-        pytest.skip("UI (:3000) or API (:8000) not running")
+    require_ui_runtime()
 
     from playwright.sync_api import expect, sync_playwright
 
@@ -61,12 +51,25 @@ def test_v2_ui_navigation_and_context_bar() -> None:
 
             # Classic route stays unchanged except sidebar link to /v2
             page.goto("http://127.0.0.1:3000/", wait_until="networkidle")
+            page.get_by_role("button", name="Verification Wizard").click()
+            page.get_by_label("Execution Mode").select_option("autonomous")
+            classic_warning = page.get_by_role("status").filter(has_text="Autonomous mode is selected").first
+            expect(classic_warning).to_be_visible()
+            expect(classic_warning).to_have_attribute("tabindex", "0")
+            classic_warning.focus()
+            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode is selected')") is True
             v2_link = page.get_by_role("link", name="Try v2 UI →")
             expect(v2_link).to_be_visible()
             expect(v2_link).to_have_attribute("href", "/v2")
             expect(page.get_by_text("SaaS Version (v2)")).to_have_count(0)
 
             page.goto("http://127.0.0.1:3000/v2", wait_until="networkidle")
+            page.get_by_label("Global Execution Mode").select_option("autonomous")
+            v2_warning = page.get_by_role("status").filter(has_text="Autonomous mode selected").first
+            expect(v2_warning).to_be_visible()
+            expect(v2_warning).to_have_attribute("tabindex", "0")
+            v2_warning.focus()
+            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode selected')") is True
 
             # Global Top Context Bar + Classic switcher + Quality & Release first in sidebar
             expect(page.get_by_text("QualiForge").first).to_be_visible()

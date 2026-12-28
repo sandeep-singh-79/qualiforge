@@ -1,6 +1,7 @@
 """Tests for P1 Wave 1: Webhook Retry Queue & TDM Endpoints/Persona Masking."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.ext_router import create_extension_router
 from apps.api.main import create_api_app
+from tests.ui_runtime import require_ui_runtime
 
 
 def test_webhook_retry_queue_and_dead_letter(monkeypatch) -> None:
@@ -95,15 +97,7 @@ def test_tdm_fixtures_personas_and_reset(tmp_path: Path) -> None:
 
 
 def test_traceability_ui_ticket_filter_and_drawer() -> None:
-    import httpx
-    import pytest
-
-    try:
-        ui_up = httpx.get("http://127.0.0.1:3000/", timeout=2.0, trust_env=False).status_code == 200
-    except httpx.HTTPError:
-        ui_up = False
-    if not ui_up:
-        pytest.skip("Next.js UI not running on :3000")
+    require_ui_runtime(require_api=False)
 
     from playwright.sync_api import sync_playwright
 
@@ -122,7 +116,7 @@ def test_traceability_ui_ticket_filter_and_drawer() -> None:
                 val = filter_sel.locator("option").nth(1).get_attribute("value") or "ALL"
                 filter_sel.select_option(val)
             # Click first node button if any persisted artifact exists and verify drawer opens & closes
-            node_btn = page.locator("section button").first
+            node_btn = page.get_by_role("button", name=re.compile(r"^Traceability node ")).first
             if node_btn.count() > 0:
                 node_btn.click()
                 drawer = page.get_by_role("region", name="Node detail drawer")

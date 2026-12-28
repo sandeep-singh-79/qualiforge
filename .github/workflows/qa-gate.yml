@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -21,10 +23,80 @@ jobs:
           pip install -e ".[dev]"
           npm --prefix apps/web ci
           python -m playwright install chromium --with-deps
+      - name: Start API and Web servers for UI tests
+        run: |
+          python -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 > /tmp/qa-api.log 2>&1 &
+          echo "QA_API_PID=$!" >> "$GITHUB_ENV"
+          npm --prefix apps/web run dev -- -p 3000 -H 127.0.0.1 > /tmp/qa-web.log 2>&1 &
+          echo "QA_WEB_PID=$!" >> "$GITHUB_ENV"
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:3000/ > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:3000/v2 > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          if ! curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then
+            echo "API failed health check"
+            tail -200 /tmp/qa-api.log || true
+            exit 1
+          fi
+          if ! curl -fsS http://127.0.0.1:3000/ > /dev/null; then
+            echo "Web failed health check"
+            tail -200 /tmp/qa-web.log || true
+            exit 1
+          fi
+          if ! curl -fsS http://127.0.0.1:3000/v2 > /dev/null; then
+            echo "Web /v2 failed health check"
+            tail -200 /tmp/qa-web.log || true
+            exit 1
+          fi
       - name: Run unit & integration tests (strict Playwright)
         env:
           QA_REQUIRE_PLAYWRIGHT: "1"
         run: pytest -v tests/
+      - name: Run lint checks (Python)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "${PR_BASE_SHA:-}" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ -n "${PUSH_BEFORE_SHA:-}" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="$PUSH_BEFORE_SHA"
+          else
+            BASE_SHA="$(git rev-parse HEAD~1)"
+          fi
+          CHANGED_PY=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$CURRENT_SHA" -- '*.py')
+          if [ -z "$CHANGED_PY" ]; then
+            echo "No changed Python files to lint."
+            exit 0
+          fi
+          printf '%s\n' "$CHANGED_PY" | xargs -r python -m ruff check --select E7,E9,F,I
+      - name: Run lint checks (Web)
+        run: npm --prefix apps/web run lint
+      - name: Run OpenAPI contract gate checks
+        run: |
+          pytest -v tests/test_sprint8_guardrails.py -k "openapi_breaking_diff_gate_blocks_removed_paths or openapi_baseline_isolated_for_custom_targets"
+          pytest -v tests/test_contract_triangle_pipeline_run.py
+      - name: Run accessibility gate checks
+        run: |
+          pytest -v tests/test_phase2_1_nfr.py -k "ux_deep_endpoint_and_gate_behavior"
+          pytest -v tests/test_ux_deep_gate_policy.py
       - name: Run Tier-1 mutation eval, router eval & CI PR report
         run: |
           python -m packages.cli.main eval
@@ -39,3 +111,12 @@ jobs:
         with:
           name: qa-pipeline-reports
           path: artifacts/ci/
+      - name: Stop UI test servers
+        if: always()
+        run: |
+          if [ -n "${QA_API_PID:-}" ]; then
+            kill "$QA_API_PID" || true
+          fi
+          if [ -n "${QA_WEB_PID:-}" ]; then
+            kill "$QA_WEB_PID" || true
+          fi
