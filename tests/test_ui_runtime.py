@@ -12,6 +12,7 @@ class _Resp:
 
 def test_require_ui_runtime_skips_locally_when_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("QA_REQUIRE_PLAYWRIGHT", raising=False)
 
     def _fake_get(*_args, **_kwargs):  # type: ignore[no-untyped-def]
         raise ui_runtime.httpx.HTTPError("down")

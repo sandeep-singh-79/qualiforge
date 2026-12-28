@@ -39,4 +39,5 @@ include = ["packages*", "apps*", "evals*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "evals"]
+pythonpath = ["."]
 asyncio_mode = "auto"
