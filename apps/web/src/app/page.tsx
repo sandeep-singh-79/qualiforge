@@ -425,7 +425,9 @@ export default function HomePage() {
             tabIndex={0}
             style={{ ...cardStyle, marginBottom: 8, borderColor: "#f59e0b", background: "#2b1907", color: "#fde68a", padding: "10px 12px" }}
           >
-            Autonomous mode is selected. External writes stay blocked until Enable autonomous external writes is checked.
+            {autonomousWritesEnabled
+              ? "Autonomous mode is on. External writes are ON: eligible runs will write to external systems."
+              : "Autonomous mode is on. External writes are OFF: no external systems will be updated."}
           </div>
         )}
 

@@ -1,6 +1,6 @@
 # Agentic QA Pipeline — Pending Backlog (from PLAN.md)
 
-Last updated: 2026-12-22 (post review feedback)
+Last updated: 2026-12-28 (Sprint 1 delivery status)
 
 This backlog compiles pending items from [PLAN.md](/Users/sandeep/Projects/agentic-qa-pipeline/PLAN.md), plus review feedback updates (implemented items narrowed) and newly added product items.  
 Prioritization uses:
@@ -13,6 +13,16 @@ Prioritization uses:
 
 - All upcoming tickets/sprints (pending and newly added) must account for both dashboard routes: Classic `/` and IA `/v2`.
 - A ticket should not be considered done until behavior and validation are confirmed for both routes, unless the ticket is explicitly marked route-specific with rationale.
+
+---
+
+## 2026-12-28 — Sprint 1 delivery status (implemented, awaiting Tester sign-off and acceptance)
+
+- **#68 UI tests in CI** — implemented. CI starts the API and web, health-checks `/`, `/v2` and `/api/health`, and UI tests fail rather than skip when the servers are missing (`QA_REQUIRE_PLAYWRIGHT=1` or `CI=true`).
+- **#112 Gate autonomous mode** — implemented. External writes need the enable flag, a release_lead or admin role, passing preflight and OpenAPI gates, and `require_hitl_on_sync` off. Each write, block and no-op is audited. The `/` and `/v2` banners state whether external writes are ON or OFF and are keyboard-focusable.
+- **CI gates (enablers)** — implemented: blocking Ruff (`E7,E9,F,I`) and web ESLint lint, a contract triangle test, and a blocking axe and keyboard check on `/` and `/v2` (`tests/test_ui_a11y_routes.py`).
+- **Follow-ups not in this sprint:** the axe gate blocks only critical and serious violations, and checks only `/` and `/v2` at desktop width. Moderate and minor issues are not blocking. `tests/test_ui_a11y_routes.py` loads axe from `apps/web/node_modules`, so `npm --prefix apps/web ci` must run first.
+- Sprint 2 (#64–#67, #129) has not started.
 
 ---
 

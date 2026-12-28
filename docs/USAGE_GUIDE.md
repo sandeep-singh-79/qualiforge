@@ -72,6 +72,7 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    - Choose a **Jira Ticket** (e.g. `SHOP-101`).
    - Choose an **Environment Profile** (e.g. `local-sandbox`, or `Custom Target URL` for an allowlisted local/staging URL).
    - Select **Execution Mode** (`hitl` for Human-in-the-Loop approvals, or `autonomous` if running with `release_lead`/`admin` role).
+   - In `autonomous` mode, a banner states whether **external writes are ON or OFF**. Writes stay OFF unless you also check **Enable autonomous external writes**. Even with the box checked, a run writes only if it also passes the gate: release_lead or admin role, preflight and OpenAPI gates passing, and `require_hitl_on_sync` turned off in Settings. Each write, blocked attempt, and no-op is recorded in the Decision Log (`autonomous_write`, `autonomous_write_guard`). The result panel lists the reasons when writes are blocked.
    - Optional: add **Extra Story IDs**, an **Extra Edge Case** prompt, or check **Include NFR Testing** to run NFR checks alongside the functional pipeline.
    - Click **Run Verification** to execute stages 1–6.
 3. **Stages 2–6 (`INVEST Gate` → `Risk Plan` → `AUT Explore` → `Proposals` → `5x5 Execute`):**
@@ -138,6 +139,11 @@ This guide walks through the complete QualiForge STLC workflow in the Web UI (`h
    - **Subagent Assignment Trace (collapsible):** Expand at the bottom to inspect skill routing, `fallback_count`, and `total_latency_ms` (click **Refresh Trace** to pull the latest router run).
 
 ---
+
+## Running UI and accessibility checks
+
+- UI tests need the API on `:8000` and the web app on `:3000`. Run them with `QA_REQUIRE_PLAYWRIGHT=1 .venv/bin/pytest -q tests/`. In CI or strict mode, a missing server fails the test; it never skips.
+- `tests/test_ui_a11y_routes.py` runs axe-core and a Tab-key check against `/` and `/v2`. It blocks on any critical or serious violation and on any Tab stop without a visible focused element. Moderate and minor issues are not blocking.
 
 ## V2 Usability & Parity Updates (current)
 

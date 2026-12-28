@@ -53,11 +53,14 @@ def test_v2_ui_navigation_and_context_bar() -> None:
             page.goto("http://127.0.0.1:3000/", wait_until="networkidle")
             page.get_by_role("button", name="Verification Wizard").click()
             page.get_by_label("Execution Mode").select_option("autonomous")
-            classic_warning = page.get_by_role("status").filter(has_text="Autonomous mode is selected").first
+            classic_warning = page.get_by_role("status").filter(has_text="Autonomous mode is on").first
             expect(classic_warning).to_be_visible()
+            expect(classic_warning).to_contain_text("External writes are OFF")
             expect(classic_warning).to_have_attribute("tabindex", "0")
             classic_warning.focus()
-            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode is selected')") is True
+            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode is on')") is True
+            page.get_by_label("Enable autonomous external writes (release_lead/admin only)").check()
+            expect(classic_warning).to_contain_text("External writes are ON")
             v2_link = page.get_by_role("link", name="Try v2 UI →")
             expect(v2_link).to_be_visible()
             expect(v2_link).to_have_attribute("href", "/v2")
@@ -65,11 +68,12 @@ def test_v2_ui_navigation_and_context_bar() -> None:
 
             page.goto("http://127.0.0.1:3000/v2", wait_until="networkidle")
             page.get_by_label("Global Execution Mode").select_option("autonomous")
-            v2_warning = page.get_by_role("status").filter(has_text="Autonomous mode selected").first
+            v2_warning = page.get_by_role("status").filter(has_text="Autonomous mode is on").first
             expect(v2_warning).to_be_visible()
+            expect(v2_warning).to_contain_text("External writes are OFF")
             expect(v2_warning).to_have_attribute("tabindex", "0")
             v2_warning.focus()
-            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode selected')") is True
+            assert page.evaluate("document.activeElement?.textContent?.includes('Autonomous mode is on')") is True
 
             # Global Top Context Bar + Classic switcher + Quality & Release first in sidebar
             expect(page.get_by_text("QualiForge").first).to_be_visible()

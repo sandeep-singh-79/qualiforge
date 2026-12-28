@@ -385,7 +385,9 @@ export default function V2Page() {
       {mode === "autonomous" && (
         <div className="v2-card" role="status" aria-live="polite" tabIndex={0} style={{ marginBottom: 14, borderColor: "#f59e0b", background: "#fffbeb" }}>
           <span style={{ color: "#92400e", fontSize: 13 }}>
-            Autonomous mode selected. External writes stay blocked until Enable autonomous external writes is enabled in Run Center.
+            {autonomousWritesEnabled
+              ? "Autonomous mode is on. External writes are ON: eligible runs will write to external systems."
+              : "Autonomous mode is on. External writes are OFF: no external systems will be updated."}
           </span>
         </div>
       )}
